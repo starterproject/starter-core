@@ -1,0 +1,71 @@
+<schemalist>
+  <schema id="org.starter.core" path="/org/starter/core/" gettext-domain="starter">
+
+    <key name="rules-preprocessor" type="s">
+      <default>'m4 {F}'</default>
+      <summary>Rules preprocessor</summary>
+      <description>The command used to preprocess rules file.</description>
+    </key>
+    
+    <key name="db-host" type="s">
+      <default>'127.0.0.1'</default>
+      <summary>MySQL Host Address</summary>
+      <description>The IP address or hostname of the MySQL server.</description>
+    </key>
+
+    <key name="db-port" type="i">
+      <default>3306</default>
+      <summary>MySQL Host Port</summary>
+      <description>The port of the MySQL server.</description>
+    </key>
+    
+    <key name="db-user" type="s">
+      <default>'STWriter'</default>
+      <summary>Mysql Username</summary>
+      <description>Username for read/write access to the database.</description>
+    </key>
+
+    <key name="db-pass" type="s">
+      <default>'3gj3*31PPDks9)gc'</default>
+      <summary>Mysql Password</summary>
+      <description>Password for the STReader user.</description>
+    </key>
+
+    <key name="db-name" type="s">
+      <default>'STARTER'</default>
+      <summary>MySQL database name</summary>
+      <description>Schema name for labels, history, and stats (default STARTER).</description>
+    </key>
+
+    <key name="auth-token" type="s">
+      <default>''</default>
+      <summary>Peer D-Bus authentication token</summary>
+      <description>Shared secret for org.starter.Service Authenticate. Empty string means anonymous (no token): the Core skips Authenticate and peers with no token accept any client. When set, every peer STServer must use the same token via st_server_set_auth_token.</description>
+    </key>
+
+    <key name="debug-auth-token" type="s">
+      <default>''</default>
+      <summary>Debug D-Bus authentication token</summary>
+      <description>Shared secret for org.starter.Core.Debug Authenticate (debugger, explain, and other debug clients). Empty string means anonymous. Independent from auth-token (peer services); set both to the same value if you want one shared secret.</description>
+    </key>
+
+    <key name="task-front-threads" type="i">
+      <default>2</default>
+      <summary>Task pool front threads</summary>
+      <description>Configured front/intake thread count for the core task pool (accept/mDNS intake roles).</description>
+    </key>
+
+    <key name="task-back-threads" type="i">
+      <default>4</default>
+      <summary>Task pool back workers</summary>
+      <description>Number of worker threads that claim and execute tasks (scan by lowest task_id).</description>
+    </key>
+
+    <key name="task-queue-depth" type="i">
+      <default>4096</default>
+      <summary>Task pool queue depth</summary>
+      <description>Maximum pending+running tasks before submit fails with backpressure.</description>
+    </key>
+
+  </schema>
+</schemalist>

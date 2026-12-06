@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  org.starter.Core.Debug — starter-core debug / explain attach surface.
+
+  api-version (GetStatus key "debug-api-version"): 3
+
+  Optional shared-token auth (gsettings debug-auth-token / --debug-auth-token):
+  when set, clients must call Authenticate before other methods; failed
+  auth drops the connection (same pattern as org.starter.Service).
+
+  Anti-starvation contract:
+  - Dedicated listen thread (never share the engine/MySQL loop).
+  - Methods that need plant state are marshaled to the engine with a
+    finite timeout; a busy engine returns an error instead of hanging
+    the GDBus reply (clients must use a finite call_sync timeout).
+  - GetStatus must not iterate live engine hash tables on the debug
+    thread; plant counts are snapshots.
+  - Slow / closed clients are dropped (send-queue watchdog).
+
+  GetStatus task-pool keys (u32; zeros if no manager):
+  - task-pending       — pool occupancy (pending + running)
+  - task-timed-out     — cumulative timed-out tasks (saturates at u32 max)
+  - task-queue-depth   — configured max pool depth (submit backpressure)
+  - task-front-threads — configured front/intake count (may be unused)
+  - task-back-threads  — worker threads that claim tasks
+
+  I/O wire type matches org.starter.Service: a{s(siddddt)}
+  = id → (description, unit, min, max, step, val, flags).
+
+  ListVariables: a{s(sd)} = name → (expression AST text, evaluated value).
+  VarChanged carries the same three fields (name, expression, value).
+-->
+<node name="/org/starter/core/debug">
+  <interface name="org.starter.Core.Debug">
+    <method name="Authenticate">
+      <arg direction="in" type="s" name="token"/>
+      <arg direction="out" type="b" name="ok"/>
+    </method>
+    <method name="GetStatus">
+      <arg direction="out" type="a{sv}" name="status"/>
+    </method>
+    <method name="ListPeers">
+      <arg direction="out" type="a(ssuu)" name="peers"/>
+    </method>
+    <method name="ListInputs">
+      <arg direction="out" type="a{s(siddddt)}" name="inputs"/>
+    </method>
+    <method name="ListOutputs">
+      <arg direction="out" type="a{s(siddddt)}" name="outputs"/>
+    </method>
+    <method name="ListVariables">
+      <arg direction="out" type="a{s(sd)}" name="variables"/>
+    </method>
+    <method name="SetInput">
+      <arg direction="in" type="s" name="id"/>
+      <arg direction="in" type="d" name="value"/>
+      <arg direction="in" type="t" name="flags"/>
+      <arg direction="out" type="i" name="ok"/>
+    </method>
+    <method name="SetOutput">
+      <arg direction="in" type="s" name="id"/>
+      <arg direction="in" type="d" name="value"/>
+      <arg direction="in" type="t" name="flags"/>
+      <arg direction="out" type="i" name="ok"/>
+    </method>
+    <method name="AddBreakpoint">
+      <arg direction="in" type="s" name="id"/>
+      <arg direction="out" type="u" name="handle"/>
+    </method>
+    <method name="RemoveBreakpoint">
+      <arg direction="in" type="u" name="handle"/>
+      <arg direction="out" type="b" name="ok"/>
+    </method>
+    <method name="ListBreakpoints">
+      <arg direction="out" type="a(us)" name="breakpoints"/>
+    </method>
+    <method name="AddWatchpoint">
+      <arg direction="in" type="s" name="id"/>
+      <arg direction="out" type="u" name="handle"/>
+    </method>
+    <method name="RemoveWatchpoint">
+      <arg direction="in" type="u" name="handle"/>
+      <arg direction="out" type="b" name="ok"/>
+    </method>
+    <method name="ListWatchpoints">
+      <arg direction="out" type="a(us)" name="watchpoints"/>
+    </method>
+    <method name="Continue">
+    </method>
+    <method name="GetPaused">
+      <arg direction="out" type="b" name="paused"/>
+    </method>
+    <signal name="PeerChanged">
+      <arg name="name" type="s"/>
+      <arg name="address" type="s"/>
+      <arg name="port" type="u"/>
+      <arg name="state" type="u"/>
+      <arg name="event" type="s"/>
+    </signal>
+    <signal name="InputChanged">
+      <arg name="object" type="{s(siddddt)}"/>
+    </signal>
+    <signal name="OutputChanged">
+      <arg name="object" type="{s(siddddt)}"/>
+    </signal>
+    <signal name="StatsChanged">
+      <arg name="name" type="s"/>
+    </signal>
+    <signal name="VarChanged">
+      <arg name="name" type="s"/>
+      <arg name="expression" type="s"/>
+      <arg name="value" type="d"/>
+    </signal>
+    <signal name="RuleTriggered">
+      <arg name="dest" type="s"/>
+      <arg name="describe" type="s"/>
+    </signal>
+    <signal name="TriggerTriggered">
+      <arg name="dest" type="s"/>
+      <arg name="describe" type="s"/>
+    </signal>
+    <signal name="Stopped">
+      <arg name="reason" type="s"/>
+      <arg name="id" type="s"/>
+      <arg name="value" type="d"/>
+      <arg name="handle" type="u"/>
+    </signal>
+  </interface>
+</node>

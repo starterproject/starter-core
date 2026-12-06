@@ -1,0 +1,12 @@
+STARTER NEWS — User visible changes
+
+* Version 0.1.0 (2026-11-15) [Christian Brunello]
+
+- First release of starter-core: plant controller with rules language,
+  mDNS peer discovery, D-Bus I/O maps, optional MySQL/MariaDB history
+  and stats, and optional remote debug server.
+- libstarter-core (LGPL-3+): STInput/STOutput, STClient/STServer,
+  mDNS helpers, MySQL client helpers.
+- Autotools package: dist-xz, Texinfo manual (GPL/LGPL/FDL), pkg-config
+  starter-core.pc, GSettings schema, optional systemd unit install.
+

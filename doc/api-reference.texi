@@ -1,0 +1,3171 @@
+@node API Reference
+@appendix API Reference
+
+Welcome to the toolbox. Everything here is the public face of
+@file{libstarter-core}—the library your services link when they speak
+@acronym{STARTER}. Earlier chapters told the story; this appendix is the
+reference: every function, macro, type, and signal with purpose,
+parameters, and return value, in the style of a programmer’s handbook.
+
+House rules that apply almost everywhere:
+
+@itemize @bullet
+@item Soft construction — bad metadata yields @code{NULL} and a
+@code{GError}, never an abort that takes the plant down.
+@item I/O change through GObject properties and @code{notify}, not
+custom @code{*-changed} signals.
+@item Prefer asynchronous client start when many peers appear at once.
+@item Borrowed pointers from @code{get_*} are valid only while the
+object lives and you stay on the intended thread; prefer @code{dup_*}
+across threads (free with @code{g_free} / @code{g_ptr_array_unref}).
+@end itemize
+
+@node Error Handling
+@section Error Handling: The @code{STError} Domain
+
+When D-Bus peers misbehave or a value will not fit its range,
+@acronym{STARTER} reports the mishap through GLib’s @code{GError},
+tagged with the @code{ST_ERROR} domain so you can tell library trouble
+from a generic system failure.
+
+@node STError
+@subsection STError Enumeration
+
+@deftp {Enumeration} STError
+Error codes for the library and, where relevant, the Core expression
+engine. Compare @code{error->domain} to @code{ST_ERROR}, then switch
+on @code{error->code}.
+
+@table @code
+@item ST_ERROR_INVALID_VALUE
+Value outside @var{min}/@var{max} after snap-to-@var{step}, or incoherent metadata. Off-step values are rounded when possible.
+@item ST_ERROR_INVALID_RESPONSE
+Remote payload mismatched the expected D-Bus signature or carried unusable data.
+@item ST_ERROR_NOT_IMPLEMENTED
+Recognized operation that this peer or build does not support.
+@item ST_ERROR_NOT_CONNECTED
+Client is not @code{READY}; remote work has nowhere to go.
+@item ST_ERROR_SYSTEM
+Lower-level GLib, network, or OS failure wrapped into the @acronym{STARTER} domain.
+@item ST_ERROR_UNDEFINED_IDENTIFIER
+Rules named an unknown input, output, or variable.
+@item ST_ERROR_CYCLIC_REFERENCE
+Variable/expression graph contains a cycle.
+@item ST_ERROR_EXPR_DEPTH
+Expression nesting exceeded the engine limit.
+@end table
+@end deftp
+
+@node Error Quarks and Macros
+@subsection Error Quarks and Macros
+
+@defvr {Macro} ST_ERROR
+Expands to @code{st_error_quark()}. Use it to recognize a
+@acronym{STARTER}-specific @code{GError}:
+
+@example
+if (error && error->domain == ST_ERROR) @{
+    /* STARTER-specific codes */
+@}
+@end example
+@end defvr
+
+@deftypefun {GQuark} st_error_quark (void)
+Returns the @code{GQuark} that identifies the @acronym{STARTER} error domain.
+
+Returns: The domain quark. Prefer the @code{ST_ERROR} macro in call sites.
+
+@end deftypefun
+
+@node API Definitions: Constants and Enumerations
+@section API Definitions: Constants and Enumerations
+
+Shared nouns from @file{starter/defs.h}: flags, units, and the
+``no value yet'' sentinel.
+
+@node I/O Flags
+@subsection I/O Flags
+
+@anchor{api-io-flags}
+Bitwise @code{guint64} policy on every Input and Output. OR them at
+construction; read or write from rules (@pxref{I/O Flags in Rules}).
+
+@vtable @code
+@item ST_IO_FLAG_NULL
+No flags (@code{0x0}).
+@item ST_IO_FLAG_MANUAL_OVERRIDE
+While set on an Output, the Core skips automatic @code{SetOutput} from rules (maintenance / manual mode). Not writable from rules.
+@item ST_IO_FLAG_SOFTWARE_OVERRIDE
+External-software ownership marker. Core does @emph{not} gate @code{SetOutput}; rules may set/clear this bit and should respect it while set.
+@item ST_IO_FLAG_NO_HISTORY
+Live evaluation only; Core skips @code{history} rows. Not writable from rules.
+@item ST_IO_FLAG_USR1
+User bit; no Core meaning.
+@item ST_IO_FLAG_USR2
+User bit; no Core meaning.
+@item ST_IO_FLAG_USR3
+User bit; no Core meaning.
+@item ST_IO_FLAG_USR4
+User bit; no Core meaning.
+@item ST_IO_FLAG_USR_MASK
+Mask of all user bits (@code{0xF000000000000000ULL}).
+@end vtable
+
+@deftypefun {gchar *} st_io_flags_to_string (guint64 @var{flags})
+Renders a flag bitfield as a newly allocated, comma-separated list of known token names. Zero flags yield an empty string; unknown residual bits appear as a hex literal.
+
+@table @var
+@item flags
+Bitfield to render.
+@end table
+
+Returns: Newly allocated string (transfer full; free with @code{g_free}). Never @code{NULL}.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_io_flags_from_string (const gchar *@var{str}, guint64 *@var{flags})
+Parses comma- or pipe-separated tokens (including hyphen aliases) or a numeric literal into a bitfield. @code{NULL} or empty @var{str} means @code{ST_IO_FLAG_NULL}.
+
+@table @var
+@item str
+Text to parse, or @code{NULL}.
+@item flags
+Out-parameter; receives the parsed bitfield on success.
+@end table
+
+Returns: @code{TRUE} on success, @code{FALSE} if the string cannot be understood.
+
+@end deftypefun
+
+@node STUnit Enumeration
+@subsection STUnit Enumeration
+
+@deftp {Enumeration} STUnit
+Quantity kind for an I/O value. The enumeration is @emph{append-only}
+— never reorder existing values. Full list in @file{starter/defs.h}:
+
+@table @code
+@item ST_UNIT_NULL
+Dimensionless / unspecified
+@item ST_UNIT_CELSIUS
+Temperature, °C
+@item ST_UNIT_PERCENT
+Percentage, %
+@item ST_UNIT_BAR
+Pressure, bar
+@item ST_UNIT_ONOFF
+Binary 0/1
+@item ST_UNIT_ENUM
+Discrete enumerated value
+@item ST_UNIT_V
+Voltage, volt
+@item ST_UNIT_W
+Active power, watt
+@item ST_UNIT_VAR
+Reactive power, var
+@item ST_UNIT_KW
+Active power, kilowatt
+@item ST_UNIT_WH
+Energy, watt-hour
+@item ST_UNIT_KWH
+Energy, kilowatt-hour
+@item ST_UNIT_SECONDS
+Time, s
+@item ST_UNIT_MINUTES
+Time, min
+@item ST_UNIT_HOURS
+Time, h
+@item ST_UNIT_FAHRENHEIT
+Temperature, °F
+@item ST_UNIT_KELVIN
+Temperature, K
+@item ST_UNIT_PA
+Pressure, pascal
+@item ST_UNIT_HPA
+Pressure, hectopascal
+@item ST_UNIT_KPA
+Pressure, kilopascal
+@item ST_UNIT_MPA
+Pressure, megapascal
+@item ST_UNIT_MBAR
+Pressure, millibar
+@item ST_UNIT_PSI
+Pressure, psi
+@item ST_UNIT_ATM
+Pressure, atmosphere
+@item ST_UNIT_MV
+Voltage, millivolt
+@item ST_UNIT_KV
+Voltage, kilovolt
+@item ST_UNIT_A
+Current, ampere
+@item ST_UNIT_MA
+Current, milliampere
+@item ST_UNIT_KA
+Current, kiloampere
+@item ST_UNIT_OHM
+Resistance, ohm
+@item ST_UNIT_HZ
+Frequency, hertz
+@item ST_UNIT_VA
+Apparent power, VA
+@item ST_UNIT_KVA
+Apparent power, kVA
+@item ST_UNIT_KVAR
+Reactive power, kvar
+@item ST_UNIT_MW
+Active power, megawatt
+@item ST_UNIT_J
+Energy, joule
+@item ST_UNIT_KJ
+Energy, kilojoule
+@item ST_UNIT_MJ
+Energy, megajoule
+@item ST_UNIT_MM
+Length, millimetre
+@item ST_UNIT_CM
+Length, centimetre
+@item ST_UNIT_M
+Length, metre
+@item ST_UNIT_KM
+Length, kilometre
+@item ST_UNIT_M2
+Area, square metre
+@item ST_UNIT_ML
+Volume, millilitre
+@item ST_UNIT_L
+Volume, litre
+@item ST_UNIT_M3
+Volume, cubic metre
+@item ST_UNIT_G
+Mass, gram
+@item ST_UNIT_KG
+Mass, kilogram
+@item ST_UNIT_T
+Mass, tonne
+@item ST_UNIT_M_S
+Speed, m/s
+@item ST_UNIT_KM_H
+Speed, km/h
+@item ST_UNIT_RPM
+Rotational speed, rpm
+@item ST_UNIT_L_MIN
+Volumetric flow, L/min
+@item ST_UNIT_M3_H
+Volumetric flow, m³/h
+@item ST_UNIT_DEGREE
+Angle, degree
+@item ST_UNIT_RADIAN
+Angle, radian
+@item ST_UNIT_LUX
+Illuminance, lux
+@item ST_UNIT_PPM
+Concentration, ppm
+@item ST_UNIT_PPB
+Concentration, ppb
+@item ST_UNIT_DB
+Level, decibel
+@item ST_UNIT_DBA
+A-weighted sound level, dB(A)
+@item ST_UNIT_PH
+Acidity, pH
+@item ST_UNIT_COUNT
+Dimensionless count
+@item ST_UNIT_RATIO
+Dimensionless ratio
+@item ST_UNIT_MS
+Time, millisecond
+@item ST_UNIT_DAYS
+Time, day
+@item ST_UNIT_BPS
+Bit rate, bit/s
+@item ST_UNIT_KBPS
+Bit rate, kbit/s
+@item ST_UNIT_MBPS
+Bit rate, Mbit/s
+@item ST_UNIT_BYTE
+Data size, byte
+@item ST_UNIT_KIB
+Data size, kibibyte
+@item ST_UNIT_MIB
+Data size, mebibyte
+@item ST_UNIT_GIB
+Data size, gibibyte
+@item ST_UNIT_N_UNITS
+Sentinel (not a unit); count of valid values
+@end table
+@end deftp
+
+@deftypefun {const gchar *} st_unit_to_string (STUnit @var{unit})
+Maps a unit enumerator to a static lowercase token (e.g. @code{"celsius"}, @code{"kwh"}).
+
+@table @var
+@item unit
+Enumerator to render.
+@end table
+
+Returns: Static string owned by the library, or @code{NULL} if @var{unit} is out of range.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_unit_from_string (const gchar *@var{str}, STUnit *@var{unit})
+Case-insensitive parse of a unit token into an enumerator.
+
+@table @var
+@item str
+Token to parse; @code{NULL} or empty fails.
+@item unit
+Out-parameter for the parsed enumerator.
+@end table
+
+Returns: @code{TRUE} on success, @code{FALSE} if unknown.
+
+@end deftypefun
+
+@node Special Constants
+@subsection Special Constants
+
+@defvr {Macro} ST_INVALID_VALUE
+Expands to @code{G_MAXDOUBLE}. Marks an unavailable reading so callers
+can distinguish ``zero'' from ``I do not know.''
+@end defvr
+
+@node STVersion
+@section STVersion
+
+@deftp {Structure} STVersion
+Service version triple from @file{starter/version.h}. Passed to
+@code{st_server_new}; clients learn it via @code{service-info} /
+@code{GetVersion}.
+
+@table @code
+@item major
+Milestone / breaking version (@code{guint8}).
+@item minor
+Compatible feature version (@code{guint8}).
+@item micro
+Fix / polish version (@code{guint8}).
+@end table
+@end deftp
+
+@node STInput: The Sensor Abstraction
+@section STInput: The Sensor Abstraction
+
+@anchor{api-st-input}
+An @code{STInput} is how a service publishes an observation. It is a
+derivable @code{GObject}: @code{name}, @code{description}, @code{unit},
+@code{min}, @code{max}, @code{step}, @code{val}, and @code{flags} are
+real properties. Changes emit GObject @code{notify} /
+@code{notify::@var{property}} on the notify-affinity @code{GMainContext}.
+
+@node STInput Lifecycle Management
+@subsection STInput Lifecycle Management
+
+@deftypefun {STInput *} st_input_new (const gchar *@var{name}, const gchar *@var{description}, STUnit @var{unit}, gdouble @var{min}, gdouble @var{max}, gdouble @var{step}, gdouble @var{val}, guint64 @var{flags}, GError **@var{error})
+Creates a sensor-side endpoint. Notify affinity defaults to the thread-default @code{GMainContext} at construction.
+
+@table @var
+@item name
+Stable identifier used in rules and on the wire (unique within the service).
+@item description
+Human-readable text for UIs and operators.
+@item unit
+Quantity kind (@pxref{STUnit Enumeration}).
+@item min
+Inclusive lower bound for @var{val}.
+@item max
+Inclusive upper bound for @var{val}.
+@item step
+Resolution grid; off-step sets snap to this step.
+@item val
+Initial reading.
+@item flags
+Policy bits (@pxref{api-io-flags}).
+@item error
+Optional @code{GError} out-parameter on failure.
+@end table
+
+Returns: A new floating @code{STInput}, or @code{NULL} with @var{error} set when metadata cannot be honored.
+
+@end deftypefun
+
+@deftypefun {STInput *} st_input_dup (const STInput *@var{self})
+Deep-copies an input into a fresh object with independent lifetime.
+
+@table @var
+@item self
+Source input; must not be @code{NULL}.
+@end table
+
+Returns: Newly allocated @code{STInput} (constructor transfer).
+
+@end deftypefun
+
+@deftypefun {void} st_input_set_notify_context (STInput *@var{self}, GMainContext *@var{context})
+Chooses the @code{GMainContext} that delivers property notifies. Off-thread setters coalesce notifies via idle.
+
+@table @var
+@item self
+The input.
+@item context
+Affinity context, or @code{NULL} for thread-default / global default.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {GMainContext *} st_input_get_notify_context (STInput *@var{self})
+Reads the current notify affinity.
+
+@table @var
+@item self
+The input.
+@end table
+
+Returns: Borrowed @code{GMainContext} (do not free).
+
+@end deftypefun
+
+@node STInput Properties and Notify
+@subsection STInput Properties and Notify
+
+@anchor{api-io-notify}
+Installed properties (all @code{G_PARAM_EXPLICIT_NOTIFY}): @code{name},
+@code{description}, @code{unit}, @code{min}, @code{max}, @code{step},
+@code{val}, @code{flags}. Connect with the usual GObject signature:
+
+@example
+g_signal_connect (input, "notify::val",
+                  G_CALLBACK (on_val), user_data);
+@end example
+
+@code{STServer} listens to these notifies and forwards updates to
+clients. Prefer @code{notify::val} or @code{notify::flags} when you
+care about a single field.
+
+@node STInput Metadata Accessors
+@subsection STInput Metadata Accessors
+
+@code{get_*} strings are borrowed (valid until the next set or
+finalize). Prefer @code{dup_*} across threads (caller frees with
+@code{g_free}). Setters return @code{TRUE} on success and queue
+@code{notify::@var{property}} when the value actually changed.
+
+@deftypefun {const char *} st_input_get_name (const STInput *@var{self})
+Reads the identifier.
+
+@table @var
+@item self
+The input.
+@end table
+
+Returns: Borrowed name string.
+
+@end deftypefun
+
+@deftypefun {char *} st_input_dup_name (const STInput *@var{self})
+Thread-safe copy of the identifier.
+
+@table @var
+@item self
+The input.
+@end table
+
+Returns: Newly allocated name (transfer full).
+
+@end deftypefun
+
+@deftypefun {gboolean} st_input_set_name (STInput *@var{self}, const char *@var{name}, GError **@var{error})
+Renames the input.
+
+@table @var
+@item self
+The input.
+@item name
+New identifier.
+@item error
+Filled on invalid name.
+@end table
+
+Returns: @code{TRUE} if accepted, @code{FALSE} on failure.
+
+@end deftypefun
+
+@deftypefun {const char *} st_input_get_description (const STInput *@var{self})
+Reads the human-readable description.
+
+@table @var
+@item self
+The input.
+@end table
+
+Returns: Borrowed description string.
+
+@end deftypefun
+
+@deftypefun {char *} st_input_dup_description (const STInput *@var{self})
+Thread-safe copy of the description.
+
+@table @var
+@item self
+The input.
+@end table
+
+Returns: Newly allocated description (transfer full).
+
+@end deftypefun
+
+@deftypefun {gboolean} st_input_set_description (STInput *@var{self}, const char *@var{description}, GError **@var{error})
+Updates the description.
+
+@table @var
+@item self
+The input.
+@item description
+New text.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {STUnit} st_input_get_unit (const STInput *@var{self})
+Reads the quantity kind.
+
+@table @var
+@item self
+The input.
+@end table
+
+Returns: Current @code{STUnit}.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_input_set_unit (STInput *@var{self}, STUnit @var{unit}, GError **@var{error})
+Changes the quantity kind.
+
+@table @var
+@item self
+The input.
+@item unit
+New unit enumerator.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@node Range and Value Control
+@subsection Range and Value Control
+
+@deftypefun {gdouble} st_input_get_val (const STInput *@var{self})
+Reads the current value.
+
+@table @var
+@item self
+The input.
+@end table
+
+Returns: Current reading.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_input_set_val (STInput *@var{self}, gdouble @var{val}, GError **@var{error})
+Publishes a new reading. Off-step values snap to @var{step} (warning logged). After rounding, values outside @var{min}/@var{max} become @code{ST_ERROR_INVALID_VALUE}.
+
+@table @var
+@item self
+The input.
+@item val
+Desired reading.
+@item error
+Filled on hard failure.
+@end table
+
+Returns: @code{TRUE} if accepted (possibly after snapping).
+
+@end deftypefun
+
+@deftypefun {gdouble} st_input_get_min (const STInput *@var{self})
+Reads the lower bound.
+
+@table @var
+@item self
+The input.
+@end table
+
+Returns: Current minimum.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_input_set_min (STInput *@var{self}, gdouble @var{min}, GError **@var{error})
+Sets the lower bound; may re-grid related fields for consistency.
+
+@table @var
+@item self
+The input.
+@item min
+New minimum.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {gdouble} st_input_get_max (const STInput *@var{self})
+Reads the upper bound.
+
+@table @var
+@item self
+The input.
+@end table
+
+Returns: Current maximum.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_input_set_max (STInput *@var{self}, gdouble @var{max}, GError **@var{error})
+Sets the upper bound; may re-grid related fields for consistency.
+
+@table @var
+@item self
+The input.
+@item max
+New maximum.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {gdouble} st_input_get_step (const STInput *@var{self})
+Reads the resolution step.
+
+@table @var
+@item self
+The input.
+@end table
+
+Returns: Current step.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_input_set_step (STInput *@var{self}, gdouble @var{step}, GError **@var{error})
+Changes resolution and re-grids min, max, and the current value.
+
+@table @var
+@item self
+The input.
+@item step
+New step size.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {guint64} st_input_get_flags (const STInput *@var{self})
+Reads the policy bitfield.
+
+@table @var
+@item self
+The input.
+@end table
+
+Returns: Current flags.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_input_set_flags (STInput *@var{self}, guint64 @var{flags}, GError **@var{error})
+Replaces the entire flag bitfield and notifies when it changes.
+
+@table @var
+@item self
+The input.
+@item flags
+New bitfield.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@node STOutput: The Actuator Abstraction
+@section STOutput: The Actuator Abstraction
+
+@anchor{api-st-output}
+An @code{STOutput} mirrors @code{STInput} as a commandable endpoint:
+same passport, opposite ownership. The Core asks; the service acts.
+Property notifies, soft construction, and affinity contexts match
+inputs.
+
+@node STOutput Lifecycle Management
+@subsection STOutput Lifecycle Management
+
+@deftypefun {STOutput *} st_output_new (const gchar *@var{name}, const gchar *@var{description}, STUnit @var{unit}, gdouble @var{min}, gdouble @var{max}, gdouble @var{step}, gdouble @var{val}, guint64 @var{flags}, GError **@var{error})
+Creates a commandable endpoint. Parameters match @code{st_input_new}.
+
+@table @var
+@item name
+Stable identifier (unique within the service).
+@item description
+Human-readable text.
+@item unit
+Quantity kind.
+@item min
+Inclusive lower bound.
+@item max
+Inclusive upper bound.
+@item step
+Resolution grid.
+@item val
+Initial commanded value.
+@item flags
+Policy bits (@pxref{api-io-flags}).
+@item error
+Optional @code{GError} out-parameter.
+@end table
+
+Returns: A new @code{STOutput}, or @code{NULL} with @var{error} set on invalid metadata.
+
+@end deftypefun
+
+@deftypefun {STOutput *} st_output_dup (const STOutput *@var{self})
+Deep-copies an output.
+
+@table @var
+@item self
+Source output.
+@end table
+
+Returns: Newly allocated @code{STOutput}.
+
+@end deftypefun
+
+@deftypefun {void} st_output_set_notify_context (STOutput *@var{self}, GMainContext *@var{context})
+Sets notify affinity (same semantics as inputs).
+
+@table @var
+@item self
+The output.
+@item context
+Affinity context, or @code{NULL} for default.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {GMainContext *} st_output_get_notify_context (STOutput *@var{self})
+Reads notify affinity.
+
+@table @var
+@item self
+The output.
+@end table
+
+Returns: Borrowed @code{GMainContext}.
+
+@end deftypefun
+
+@node STOutput Metadata Accessors
+@subsection STOutput Metadata Accessors
+
+@deftypefun {const char *} st_output_get_name (const STOutput *@var{self})
+Reads the identifier.
+
+@table @var
+@item self
+The output.
+@end table
+
+Returns: Borrowed name.
+
+@end deftypefun
+
+@deftypefun {char *} st_output_dup_name (const STOutput *@var{self})
+Thread-safe copy of the identifier.
+
+@table @var
+@item self
+The output.
+@end table
+
+Returns: Newly allocated name (transfer full).
+
+@end deftypefun
+
+@deftypefun {gboolean} st_output_set_name (STOutput *@var{self}, const char *@var{name}, GError **@var{error})
+Renames the output.
+
+@table @var
+@item self
+The output.
+@item name
+New identifier.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {const char *} st_output_get_description (const STOutput *@var{self})
+Reads the description.
+
+@table @var
+@item self
+The output.
+@end table
+
+Returns: Borrowed description.
+
+@end deftypefun
+
+@deftypefun {char *} st_output_dup_description (const STOutput *@var{self})
+Thread-safe copy of the description.
+
+@table @var
+@item self
+The output.
+@end table
+
+Returns: Newly allocated description (transfer full).
+
+@end deftypefun
+
+@deftypefun {gboolean} st_output_set_description (STOutput *@var{self}, const char *@var{description}, GError **@var{error})
+Updates the description.
+
+@table @var
+@item self
+The output.
+@item description
+New text.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {STUnit} st_output_get_unit (const STOutput *@var{self})
+Reads the unit.
+
+@table @var
+@item self
+The output.
+@end table
+
+Returns: Current @code{STUnit}.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_output_set_unit (STOutput *@var{self}, STUnit @var{unit}, GError **@var{error})
+Changes the unit.
+
+@table @var
+@item self
+The output.
+@item unit
+New enumerator.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@node Value and State Control
+@subsection Value and State Control
+
+@deftypefun {gdouble} st_output_get_val (const STOutput *@var{self})
+Reads the value the actuator currently holds.
+
+@table @var
+@item self
+The output.
+@end table
+
+Returns: Current value.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_output_set_val (STOutput *@var{self}, gdouble @var{val}, GError **@var{error})
+Applies a commanded value (after Core @code{SetOutput}, or local/manual update). Snap/range rules match @code{st_input_set_val}.
+
+@table @var
+@item self
+The output.
+@item val
+Desired value.
+@item error
+Filled on hard failure.
+@end table
+
+Returns: @code{TRUE} if accepted.
+
+@end deftypefun
+
+@deftypefun {gdouble} st_output_get_min (const STOutput *@var{self})
+Reads the lower bound.
+
+@table @var
+@item self
+The output.
+@end table
+
+Returns: Current minimum.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_output_set_min (STOutput *@var{self}, gdouble @var{min}, GError **@var{error})
+Sets the lower bound.
+
+@table @var
+@item self
+The output.
+@item min
+New minimum.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {gdouble} st_output_get_max (const STOutput *@var{self})
+Reads the upper bound.
+
+@table @var
+@item self
+The output.
+@end table
+
+Returns: Current maximum.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_output_set_max (STOutput *@var{self}, gdouble @var{max}, GError **@var{error})
+Sets the upper bound.
+
+@table @var
+@item self
+The output.
+@item max
+New maximum.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {gdouble} st_output_get_step (const STOutput *@var{self})
+Reads the step.
+
+@table @var
+@item self
+The output.
+@end table
+
+Returns: Current step.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_output_set_step (STOutput *@var{self}, gdouble @var{step}, GError **@var{error})
+Changes step and re-grids related fields.
+
+@table @var
+@item self
+The output.
+@item step
+New step.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {guint64} st_output_get_flags (const STOutput *@var{self})
+Reads flags.
+
+@table @var
+@item self
+The output.
+@end table
+
+Returns: Current flag bitfield.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_output_set_flags (STOutput *@var{self}, guint64 @var{flags}, GError **@var{error})
+Replaces the flag bitfield.
+
+@table @var
+@item self
+The output.
+@item flags
+New bitfield.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@node Network Discovery: mDNS and Service Location
+@section Network Discovery: mDNS and Service Location
+
+@anchor{api-mdns}
+Zero-configuration publish and browse via Avahi
+(@file{starter/mdns.h}, @file{starter/mdns-service.h}).
+
+@node STMDNSService: Service Representation
+@subsection STMDNSService: Service Representation
+
+@deftypefun {STMDNSService *} st_mdns_service_new (const gchar *@var{name}, const gchar *@var{type}, const gchar *@var{host}, const gchar *@var{address}, const guint16 @var{port}, const gint @var{proto}, const gint @var{iface})
+Builds a descriptor for a discovered or to-be-published mDNS service. Properties (name, mdns-type, host, address, port, proto, iface) notify on the affinity context like I/O.
+
+@table @var
+@item name
+Service instance name (e.g. @code{ST:MyService}).
+@item type
+mDNS type (typically @code{"_dbus._tcp"}).
+@item host
+Hostname string, or @code{NULL} if unknown.
+@item address
+Numeric address string, or @code{NULL} if unknown.
+@item port
+TCP/UDP port.
+@item proto
+Avahi protocol constant (IPv4/IPv6/unspecified).
+@item iface
+Network interface index, or Avahi unspecified.
+@end table
+
+Returns: New @code{STMDNSService} (floating / constructor transfer).
+
+@end deftypefun
+
+@deftypefun {void} st_mdns_service_set_notify_context (STMDNSService *@var{self}, GMainContext *@var{context})
+Sets notify affinity for property changes.
+
+@table @var
+@item self
+Service object.
+@item context
+Affinity context, or @code{NULL} for default.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@node STMDNSService Property Accessors
+@subsubsection STMDNSService Property Accessors
+
+Borrowed @code{get_*} vs @code{dup_*} (transfer full) follow the I/O
+pattern. Setters update the property and queue notify.
+
+@deftypefun {const gchar *} st_mdns_service_get_name (const STMDNSService *@var{self})
+Reads the service instance name.
+
+@table @var
+@item self
+Service object.
+@end table
+
+Returns: Borrowed service instance name string.
+
+@end deftypefun
+
+@deftypefun {gchar *} st_mdns_service_dup_name (const STMDNSService *@var{self})
+Thread-safe copy of the service instance name.
+
+@table @var
+@item self
+Service object.
+@end table
+
+Returns: Newly allocated string (transfer full).
+
+@end deftypefun
+
+@deftypefun {void} st_mdns_service_set_name (STMDNSService *@var{self}, const gchar *@var{name})
+Updates the service instance name.
+
+@table @var
+@item self
+Service object.
+@item name
+New service instance name.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {const gchar *} st_mdns_service_get_mdns_type (const STMDNSService *@var{self})
+Reads the mdns type string.
+
+@table @var
+@item self
+Service object.
+@end table
+
+Returns: Borrowed mdns type string string.
+
+@end deftypefun
+
+@deftypefun {gchar *} st_mdns_service_dup_mdns_type (const STMDNSService *@var{self})
+Thread-safe copy of the mdns type string.
+
+@table @var
+@item self
+Service object.
+@end table
+
+Returns: Newly allocated string (transfer full).
+
+@end deftypefun
+
+@deftypefun {void} st_mdns_service_set_mdns_type (STMDNSService *@var{self}, const gchar *@var{type})
+Updates the mdns type string.
+
+@table @var
+@item self
+Service object.
+@item type
+New mdns type string.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {const gchar *} st_mdns_service_get_host (const STMDNSService *@var{self})
+Reads the hostname.
+
+@table @var
+@item self
+Service object.
+@end table
+
+Returns: Borrowed hostname string.
+
+@end deftypefun
+
+@deftypefun {gchar *} st_mdns_service_dup_host (const STMDNSService *@var{self})
+Thread-safe copy of the hostname.
+
+@table @var
+@item self
+Service object.
+@end table
+
+Returns: Newly allocated string (transfer full).
+
+@end deftypefun
+
+@deftypefun {void} st_mdns_service_set_host (STMDNSService *@var{self}, const gchar *@var{host})
+Updates the hostname.
+
+@table @var
+@item self
+Service object.
+@item host
+New hostname.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {const gchar *} st_mdns_service_get_address (const STMDNSService *@var{self})
+Reads the address string.
+
+@table @var
+@item self
+Service object.
+@end table
+
+Returns: Borrowed address string string.
+
+@end deftypefun
+
+@deftypefun {gchar *} st_mdns_service_dup_address (const STMDNSService *@var{self})
+Thread-safe copy of the address string.
+
+@table @var
+@item self
+Service object.
+@end table
+
+Returns: Newly allocated string (transfer full).
+
+@end deftypefun
+
+@deftypefun {void} st_mdns_service_set_address (STMDNSService *@var{self}, const gchar *@var{address})
+Updates the address string.
+
+@table @var
+@item self
+Service object.
+@item address
+New address string.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {guint16} st_mdns_service_get_port (const STMDNSService *@var{self})
+Reads the service port.
+
+@table @var
+@item self
+Service object.
+@end table
+
+Returns: Port number.
+
+@end deftypefun
+
+@deftypefun {void} st_mdns_service_set_port (STMDNSService *@var{self}, guint16 @var{port})
+Updates the service port.
+
+@table @var
+@item self
+Service object.
+@item port
+New port.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {gint} st_mdns_service_get_proto (const STMDNSService *@var{self})
+Reads the Avahi protocol field.
+
+@table @var
+@item self
+Service object.
+@end table
+
+Returns: Protocol constant.
+
+@end deftypefun
+
+@deftypefun {void} st_mdns_service_set_proto (STMDNSService *@var{self}, gint @var{proto})
+Updates the protocol field.
+
+@table @var
+@item self
+Service object.
+@item proto
+Avahi protocol constant.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {gint} st_mdns_service_get_iface (const STMDNSService *@var{self})
+Reads the interface index.
+
+@table @var
+@item self
+Service object.
+@end table
+
+Returns: Interface index.
+
+@end deftypefun
+
+@deftypefun {void} st_mdns_service_set_iface (STMDNSService *@var{self}, gint @var{iface})
+Updates the interface index.
+
+@table @var
+@item self
+Service object.
+@item iface
+Interface index.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {gint} st_mdns_service_compare (const STMDNSService *@var{self}, const STMDNSService *@var{other})
+Compares two service descriptors (ordering suitable for sorting).
+
+@table @var
+@item self
+Left operand.
+@item other
+Right operand.
+@end table
+
+Returns: Negative, zero, or positive like @code{strcmp}.
+
+@end deftypefun
+
+@node STMDNS: The Discovery Engine
+@subsection STMDNS: The Discovery Engine
+
+@defvr {Macro} ST_MDNS_OPTION_NO_DISCOVERY
+Option bit for @code{st_mdns_new_with_options}: publish-only mode
+(do not browse for peers).
+@end defvr
+
+@deftypefun {STMDNS *} st_mdns_new (void)
+Creates a discovery/publish engine with browsing enabled.
+
+Returns: New @code{STMDNS}.
+
+@end deftypefun
+
+@deftypefun {STMDNS *} st_mdns_new_with_options (int @var{options})
+Creates an engine with option bits (e.g. @code{ST_MDNS_OPTION_NO_DISCOVERY}).
+
+@table @var
+@item options
+Bitwise options; @code{0} matches @code{st_mdns_new}.
+@end table
+
+Returns: New @code{STMDNS}.
+
+@end deftypefun
+
+@deftypefun {void} st_mdns_set_notify_context (STMDNS *@var{self}, GMainContext *@var{ctx})
+Sets affinity for service-added / service-removed signals.
+
+@table @var
+@item self
+Discovery engine.
+@item ctx
+Affinity context, or @code{NULL} for default.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_mdns_publish_service (STMDNS *@var{self}, const gchar *@var{name}, const gchar *@var{type}, guint16 @var{port})
+Publishes one service (add + commit) so peers can discover it.
+
+@table @var
+@item self
+Discovery engine.
+@item name
+Service instance name.
+@item type
+mDNS type (e.g. @code{"_dbus._tcp"}).
+@item port
+Port already bound by @code{STServer}.
+@end table
+
+Returns: @code{TRUE} on success, @code{FALSE} on Avahi/publish failure.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_mdns_add_service (STMDNS *@var{self}, const gchar *@var{name}, const gchar *@var{type}, guint16 @var{port})
+Queues a service into the current entry group without committing (batch publish).
+
+@table @var
+@item self
+Discovery engine.
+@item name
+Service instance name.
+@item type
+mDNS type.
+@item port
+Service port.
+@end table
+
+Returns: @code{TRUE} if queued, @code{FALSE} on failure.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_mdns_commit (STMDNS *@var{self})
+Commits pending services added with @code{st_mdns_add_service}.
+
+@table @var
+@item self
+Discovery engine.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {const GList *} st_mdns_get_all_services (STMDNS *@var{self})
+Lists currently discovered services.
+
+@table @var
+@item self
+Discovery engine.
+@end table
+
+Returns: Borrowed @code{GList} of @code{STMDNSService *} (owned by @var{self}).
+
+@end deftypefun
+
+@node STMDNS Signals
+@subsubsection Signals
+
+@deffn Signal {STMDNS} service-added (@code{STMDNSService *service})
+Emitted when a STARTER-compatible service appears on the LAN.
+
+@table @var
+@item service
+Borrowed descriptor; valid during the handler.
+@end table
+
+@end deffn
+
+@deffn Signal {STMDNS} service-removed (@code{gchar *name})
+Emitted when the last (name,type) instance is gone.
+
+@table @var
+@item name
+Service name string (not an @code{STMDNSService}). Borrowed during the handler.
+@end table
+
+@end deffn
+
+@node System Statistics: Performance Monitoring
+@section System Statistics: Performance Monitoring
+
+Process telemetry containers and collectors
+(@file{starter/stats.h}, @file{starter/stats-collector.h},
+@file{starter/process-stats-collector.h}).
+
+@node STStats: The Telemetry Container
+@subsection STStats: The Telemetry Container
+
+@deftp {Structure} STStatsEntry
+One metric’s running window:
+
+@table @code
+@item min
+Lowest sample seen (@code{double}).
+@item max
+Highest sample seen (@code{double}).
+@item last
+Most recent sample (@code{double}).
+@end table
+@end deftp
+
+@deftypefun {void} st_entry_init (STStatsEntry *@var{entry})
+Initializes an entry to a neutral empty state.
+
+@table @var
+@item entry
+Entry to initialize.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {void} st_entry_update (STStatsEntry *@var{entry}, double @var{val})
+Folds a new sample into min/max/last.
+
+@table @var
+@item entry
+Entry to update.
+@item val
+New sample.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {STStats *} st_stats_new (const gchar *@var{name})
+Creates a stats object for a named service/process.
+
+@table @var
+@item name
+Service or process label stored with the metrics.
+@end table
+
+Returns: New @code{STStats}.
+
+@end deftypefun
+
+@deftypefun {STStats *} st_stats_dup (const STStats *@var{self})
+Deep-copies all metrics into a new object.
+
+@table @var
+@item self
+Source stats.
+@end table
+
+Returns: Newly allocated @code{STStats}.
+
+@end deftypefun
+
+@deftypefun {void} st_stats_set_notify_context (STStats *@var{self}, GMainContext *@var{context})
+Affinity for the coalesced changed signal.
+
+@table @var
+@item self
+Stats object.
+@item context
+Affinity context, or @code{NULL} for default.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {const gchar *} st_stats_get_name (const STStats *@var{self})
+Reads the label.
+
+@table @var
+@item self
+Stats object.
+@end table
+
+Returns: Borrowed name (affinity-thread assumptions apply).
+
+@end deftypefun
+
+@deftypefun {gchar *} st_stats_dup_name (const STStats *@var{self})
+Thread-safe copy of the label.
+
+@table @var
+@item self
+Stats object.
+@end table
+
+Returns: Newly allocated name (transfer full).
+
+@end deftypefun
+
+@deftypefun {void} st_stats_set_name (STStats *@var{self}, const gchar *@var{v})
+Updates the label.
+
+@table @var
+@item self
+Stats object.
+@item v
+New name.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@node Metric Accessors
+@subsubsection Metric Accessors
+
+Borrowed @code{get_*} entries are valid only under the affinity-thread
+rules documented in @file{starter/stats.h}. Prefer
+@code{st_stats_get_full} or @code{st_stats_dup} for snapshots across
+threads.
+
+@deftypefun {const STStatsEntry *} st_stats_get_vmsize (const STStats *@var{self})
+Reads the Virtual memory size entry.
+
+@table @var
+@item self
+Stats object.
+@end table
+
+Returns: Borrowed @code{STStatsEntry} pointer.
+
+@end deftypefun
+
+@deftypefun {void} st_stats_set_vmsize (STStats *@var{self}, const STStatsEntry *@var{v})
+Replaces the Virtual memory size entry and may queue the changed signal.
+
+@table @var
+@item self
+Stats object.
+@item v
+New entry contents.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {const STStatsEntry *} st_stats_get_vmrss (const STStats *@var{self})
+Reads the Resident set size entry.
+
+@table @var
+@item self
+Stats object.
+@end table
+
+Returns: Borrowed @code{STStatsEntry} pointer.
+
+@end deftypefun
+
+@deftypefun {void} st_stats_set_vmrss (STStats *@var{self}, const STStatsEntry *@var{v})
+Replaces the Resident set size entry and may queue the changed signal.
+
+@table @var
+@item self
+Stats object.
+@item v
+New entry contents.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {const STStatsEntry *} st_stats_get_vmswap (const STStats *@var{self})
+Reads the Swap usage entry.
+
+@table @var
+@item self
+Stats object.
+@end table
+
+Returns: Borrowed @code{STStatsEntry} pointer.
+
+@end deftypefun
+
+@deftypefun {void} st_stats_set_vmswap (STStats *@var{self}, const STStatsEntry *@var{v})
+Replaces the Swap usage entry and may queue the changed signal.
+
+@table @var
+@item self
+Stats object.
+@item v
+New entry contents.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {const STStatsEntry *} st_stats_get_io_read (const STStats *@var{self})
+Reads the Bytes read entry.
+
+@table @var
+@item self
+Stats object.
+@end table
+
+Returns: Borrowed @code{STStatsEntry} pointer.
+
+@end deftypefun
+
+@deftypefun {void} st_stats_set_io_read (STStats *@var{self}, const STStatsEntry *@var{v})
+Replaces the Bytes read entry and may queue the changed signal.
+
+@table @var
+@item self
+Stats object.
+@item v
+New entry contents.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {const STStatsEntry *} st_stats_get_io_write (const STStats *@var{self})
+Reads the Bytes written entry.
+
+@table @var
+@item self
+Stats object.
+@end table
+
+Returns: Borrowed @code{STStatsEntry} pointer.
+
+@end deftypefun
+
+@deftypefun {void} st_stats_set_io_write (STStats *@var{self}, const STStatsEntry *@var{v})
+Replaces the Bytes written entry and may queue the changed signal.
+
+@table @var
+@item self
+Stats object.
+@item v
+New entry contents.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {const STStatsEntry *} st_stats_get_priority (const STStats *@var{self})
+Reads the Process priority / nice entry.
+
+@table @var
+@item self
+Stats object.
+@end table
+
+Returns: Borrowed @code{STStatsEntry} pointer.
+
+@end deftypefun
+
+@deftypefun {void} st_stats_set_priority (STStats *@var{self}, const STStatsEntry *@var{v})
+Replaces the Process priority / nice entry and may queue the changed signal.
+
+@table @var
+@item self
+Stats object.
+@item v
+New entry contents.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {const STStatsEntry *} st_stats_get_threads (const STStats *@var{self})
+Reads the Thread count entry.
+
+@table @var
+@item self
+Stats object.
+@end table
+
+Returns: Borrowed @code{STStatsEntry} pointer.
+
+@end deftypefun
+
+@deftypefun {void} st_stats_set_threads (STStats *@var{self}, const STStatsEntry *@var{v})
+Replaces the Thread count entry and may queue the changed signal.
+
+@table @var
+@item self
+Stats object.
+@item v
+New entry contents.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {const STStatsEntry *} st_stats_get_icswitch (const STStats *@var{self})
+Reads the Involuntary context switches entry.
+
+@table @var
+@item self
+Stats object.
+@end table
+
+Returns: Borrowed @code{STStatsEntry} pointer.
+
+@end deftypefun
+
+@deftypefun {void} st_stats_set_icswitch (STStats *@var{self}, const STStatsEntry *@var{v})
+Replaces the Involuntary context switches entry and may queue the changed signal.
+
+@table @var
+@item self
+Stats object.
+@item v
+New entry contents.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {const STStatsEntry *} st_stats_get_cpu (const STStats *@var{self})
+Reads the CPU usage percentage entry.
+
+@table @var
+@item self
+Stats object.
+@end table
+
+Returns: Borrowed @code{STStatsEntry} pointer.
+
+@end deftypefun
+
+@deftypefun {void} st_stats_set_cpu (STStats *@var{self}, const STStatsEntry *@var{v})
+Replaces the CPU usage percentage entry and may queue the changed signal.
+
+@table @var
+@item self
+Stats object.
+@item v
+New entry contents.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {void} st_stats_get_full (const STStats *@var{self}, const gchar **@var{name}, STStatsEntry *@var{vmsize}, STStatsEntry *@var{vmrss}, STStatsEntry *@var{vmswap}, STStatsEntry *@var{io_read}, STStatsEntry *@var{io_write}, STStatsEntry *@var{priority}, STStatsEntry *@var{threads}, STStatsEntry *@var{icswitch}, STStatsEntry *@var{cpu})
+Copies a consistent snapshot of all metrics into caller-provided storage. Any out-parameter may be @code{NULL} to skip that field.
+
+@table @var
+@item self
+Stats object.
+@item name
+Out: borrowed name pointer, or @code{NULL} to skip.
+@item vmsize
+Out: virtual size entry, or @code{NULL}.
+@item vmrss
+Out: RSS entry, or @code{NULL}.
+@item vmswap
+Out: swap entry, or @code{NULL}.
+@item io_read
+Out: I/O read entry, or @code{NULL}.
+@item io_write
+Out: I/O write entry, or @code{NULL}.
+@item priority
+Out: priority entry, or @code{NULL}.
+@item threads
+Out: threads entry, or @code{NULL}.
+@item icswitch
+Out: context-switch entry, or @code{NULL}.
+@item cpu
+Out: CPU entry, or @code{NULL}.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {void} st_stats_set_full (STStats *@var{self}, const gchar *@var{name}, const STStatsEntry *@var{vmsize}, const STStatsEntry *@var{vmrss}, const STStatsEntry *@var{vmswap}, const STStatsEntry *@var{io_read}, const STStatsEntry *@var{io_write}, const STStatsEntry *@var{priority}, const STStatsEntry *@var{threads}, const STStatsEntry *@var{icswitch}, const STStatsEntry *@var{cpu})
+Replaces name and metric entries in one call. Pass @code{NULL} for fields you do not wish to supply.
+
+@table @var
+@item self
+Stats object.
+@item name
+New label, or @code{NULL}.
+@item vmsize
+New virtual size, or @code{NULL}.
+@item vmrss
+New RSS, or @code{NULL}.
+@item vmswap
+New swap, or @code{NULL}.
+@item io_read
+New I/O read, or @code{NULL}.
+@item io_write
+New I/O write, or @code{NULL}.
+@item priority
+New priority, or @code{NULL}.
+@item threads
+New threads, or @code{NULL}.
+@item icswitch
+New context switches, or @code{NULL}.
+@item cpu
+New CPU, or @code{NULL}.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deffn Signal {STStats} changed ()
+Emitted on the notify context when metrics update (coalesced).
+
+@end deffn
+
+@node STStatsCollector: The Abstract Engine
+@subsection STStatsCollector: The Abstract Engine
+
+Derivable base class (@file{starter/stats-collector.h}). There is no
+public @code{st_stats_collector_new}; subclass it or use
+@code{STProcessStatsCollector}. GObject properties: @code{stats}
+(@code{STStats *}), @code{interval} (milliseconds, typically 500–5000).
+Virtual method @code{update} samples into the attached @code{STStats}.
+
+@deftypefun {void} st_stats_collector_set_context (STStatsCollector *@var{self}, GMainContext *@var{context})
+Sets the context for the sampling timer / update callbacks.
+
+@table @var
+@item self
+Collector.
+@item context
+Affinity context (default: thread-default).
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@node STProcessStatsCollector: Process Monitoring
+@subsection STProcessStatsCollector: Process Monitoring
+
+@deftypefun {STProcessStatsCollector *} st_process_stats_collector_new (STStats *@var{stats}, guint @var{interval_ms})
+Concrete collector that reads OS process metrics (e.g. @file{/proc} on Linux) into @var{stats} on a timer.
+
+@table @var
+@item stats
+Target @code{STStats} to fill.
+@item interval_ms
+Sampling period in milliseconds (clamped to the allowed range).
+@end table
+
+Returns: New @code{STProcessStatsCollector}.
+
+@end deftypefun
+
+@node Services and Communication: Server and Client
+@section Services and Communication: Server and Client
+
+Publishing I/O (@code{STServer}) and consuming a remote peer
+(@code{STClient}) over D-Bus TCP.
+
+@node STServer: Publishing a Service
+@subsection STServer: Publishing a Service
+
+@anchor{api-st-server}
+@code{STServer} exposes @code{STInput}/@code{STOutput} arrays over
+D-Bus TCP and listens to each object’s @code{notify} to forward
+updates.
+
+@anchor{peer-auth-token}
+Access may be anonymous (default) or protected with a shared
+authentication token. With a token set, clients must
+@code{Authenticate} before I/O methods; the server compares a
+@acronym{SHA-256} digest and drops mismatches. Core:
+@command{gsettings} @code{org.starter.core auth-token} or
+@option{--auth-token}. Clients: @code{st_client_set_auth_token}
+before start.
+
+@deftypefun {STServer *} st_server_new (const gchar *@var{name}, const STVersion *@var{version}, GPtrArray *@var{inputs}, GPtrArray *@var{outputs})
+Creates a server that will publish the given I/O arrays. Arrays are shared (not copied): mutations in your objects are visible to the server.
+
+@table @var
+@item name
+Service name (e.g. @code{ST:MyService}).
+@item version
+Pointer to version triple (copied).
+@item inputs
+@code{GPtrArray} of @code{STInput *} (element destroy typically @code{g_object_unref}).
+@item outputs
+@code{GPtrArray} of @code{STOutput *}.
+@end table
+
+Returns: New @code{STServer}.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_server_start (STServer *@var{self}, guint16 @var{port}, GError **@var{error})
+Binds the D-Bus TCP listener and starts serving.
+
+@table @var
+@item self
+Server.
+@item port
+TCP port; @code{0} requests an ephemeral port (then use @code{st_server_get_port}).
+@item error
+Filled on bind/listen failure.
+@end table
+
+Returns: @code{TRUE} on success, @code{FALSE} on failure.
+
+@end deftypefun
+
+@deftypefun {guint16} st_server_get_port (const STServer *@var{self})
+Reads the bound port (meaningful after a successful start).
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: Port number, or @code{0} if not running.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_server_get_running (const STServer *@var{self})
+Reports whether the listener is active.
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: @code{TRUE} if running.
+
+@end deftypefun
+
+@deftypefun {void} st_server_stop (STServer *@var{self})
+Stops the listener and drops peers.
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_server_swap (STServer *@var{self}, guint16 @var{port}, GError **@var{error})
+Stops and rebinds on a new port (or ephemeral if @code{0}).
+
+@table @var
+@item self
+Server.
+@item port
+New port, or @code{0} for ephemeral.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {void} st_server_set_bind_address (STServer *@var{self}, const gchar *@var{addr})
+Sets the bind address string used on the next start (e.g. @code{0.0.0.0} or @code{127.0.0.1}).
+
+@table @var
+@item self
+Server.
+@item addr
+Address string; copied.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {gchar *} st_server_get_bind_address (const STServer *@var{self})
+Reads the configured bind address.
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: Newly allocated address string (transfer full), or @code{NULL}.
+
+@end deftypefun
+
+@deftypefun {void} st_server_set_listen_context (STServer *@var{self}, GMainContext *@var{ctx})
+Sets the main context for the D-Bus server listen loop.
+
+@table @var
+@item self
+Server.
+@item ctx
+Context, or @code{NULL} for default.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {GMainContext *} st_server_get_listen_context (const STServer *@var{self})
+Reads the listen context.
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: Borrowed @code{GMainContext}.
+
+@end deftypefun
+
+@deftypefun {void} st_server_set_auth_token (STServer *@var{self}, const gchar *@var{token})
+Configures the shared peer auth secret. Empty or @code{NULL} means anonymous access.
+
+@table @var
+@item self
+Server.
+@item token
+Shared secret, or @code{NULL}/empty for anonymous.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {gchar *} st_server_get_auth_token (const STServer *@var{self})
+Reads the configured token.
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: Newly allocated token (transfer full), or @code{NULL}.
+
+@end deftypefun
+
+@node Service Metadata
+@subsubsection Service Metadata
+
+@deftypefun {const gchar *} st_server_get_name (const STServer *@var{self})
+Reads the service name.
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: Borrowed name.
+
+@end deftypefun
+
+@deftypefun {gchar *} st_server_dup_name (const STServer *@var{self})
+Thread-safe copy of the service name.
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: Newly allocated name (transfer full).
+
+@end deftypefun
+
+@deftypefun {gboolean} st_server_set_name (STServer *@var{self}, const gchar *@var{name}, GError **@var{error})
+Renames the service.
+
+@table @var
+@item self
+Server.
+@item name
+New name.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {const STVersion *} st_server_get_version (const STServer *@var{self})
+Reads the version triple.
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: Borrowed @code{STVersion} pointer.
+
+@end deftypefun
+
+@deftypefun {STVersion *} st_server_dup_version (const STServer *@var{self})
+Copies the version triple.
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: Newly allocated @code{STVersion} (free with @code{g_free}).
+
+@end deftypefun
+
+@deftypefun {gboolean} st_server_set_version (STServer *@var{self}, const STVersion *@var{version}, GError **@var{error})
+Updates the advertised version.
+
+@table @var
+@item self
+Server.
+@item version
+New triple.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {const GPtrArray *} st_server_get_inputs (const STServer *@var{self})
+Reads the live inputs array.
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: Borrowed @code{GPtrArray} of @code{STInput *}.
+
+@end deftypefun
+
+@deftypefun {GPtrArray *} st_server_dup_inputs (const STServer *@var{self})
+Deep-ish snapshot of inputs (new array; elements ref’d).
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: New @code{GPtrArray} (transfer full; unref with @code{g_ptr_array_unref}).
+
+@end deftypefun
+
+@deftypefun {gboolean} st_server_set_inputs (STServer *@var{self}, GPtrArray *@var{inputs})
+Replaces the inputs array (shared ownership rules as construction).
+
+@table @var
+@item self
+Server.
+@item inputs
+New array of @code{STInput *}.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {const GPtrArray *} st_server_get_outputs (const STServer *@var{self})
+Reads the live outputs array.
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: Borrowed @code{GPtrArray} of @code{STOutput *}.
+
+@end deftypefun
+
+@deftypefun {GPtrArray *} st_server_dup_outputs (const STServer *@var{self})
+Snapshot of outputs (new array; elements ref’d).
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: New @code{GPtrArray} (transfer full).
+
+@end deftypefun
+
+@deftypefun {gboolean} st_server_set_outputs (STServer *@var{self}, GPtrArray *@var{outputs}, GError *@var{error})
+Replaces the outputs array. Note the historical @code{GError *} signature (non-double pointer) in the header.
+
+@table @var
+@item self
+Server.
+@item outputs
+New array of @code{STOutput *}.
+@item error
+Optional error object pointer as declared in @file{starter/server.h}.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@node Server Peers
+@subsubsection Peers
+
+@deftp {Structure} STServerPeer
+One connected client:
+
+@table @code
+@item peer_id
+Opaque peer identifier (@code{guint}).
+@item info
+Owned short description (credentials / @code{tcp:@dots{}}); free the
+struct with @code{st_server_peer_free}.
+@end table
+@end deftp
+
+@deftypefun {guint} st_server_get_n_peers (const STServer *@var{self})
+Counts currently connected peers.
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: Peer count.
+
+@end deftypefun
+
+@deftypefun {GPtrArray *} st_server_dup_peers (const STServer *@var{self})
+Snapshots all peers.
+
+@table @var
+@item self
+Server.
+@end table
+
+Returns: New @code{GPtrArray} of @code{STServerPeer *} (free elements with @code{st_server_peer_free}, then unref the array).
+
+@end deftypefun
+
+@deftypefun {STServerPeer *} st_server_dup_peer (const STServer *@var{self}, guint @var{peer_id})
+Snapshots one peer by id.
+
+@table @var
+@item self
+Server.
+@item peer_id
+Peer identifier.
+@end table
+
+Returns: New @code{STServerPeer}, or @code{NULL} if unknown; free with @code{st_server_peer_free}.
+
+@end deftypefun
+
+@deftypefun {void} st_server_peer_free (STServerPeer *@var{peer})
+Frees a peer snapshot (including @code{info}).
+
+@table @var
+@item peer
+Peer to free; @code{NULL}-safe.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@node Server Signals
+@subsubsection Signals
+
+@deffn Signal {STServer} client-connected (@code{guint peer_id}, @code{gchar *info})
+A client completed the connection handshake.
+
+@table @var
+@item peer_id
+New peer id.
+@item info
+Borrowed short description.
+@end table
+
+@end deffn
+
+@deffn Signal {STServer} client-disconnected (@code{guint peer_id}, @code{gboolean remote_vanished})
+A client left cleanly or vanished.
+
+@table @var
+@item peer_id
+Peer id.
+@item remote_vanished
+@code{TRUE} if the peer disappeared unexpectedly.
+@end table
+
+@end deffn
+
+@deffn Signal {STServer} client-dropped (@code{guint peer_id}, @code{gchar *reason})
+Server forcibly dropped a client (e.g. auth failure).
+
+@table @var
+@item peer_id
+Peer id.
+@item reason
+Borrowed reason string.
+@end table
+
+@end deffn
+
+@deffn Signal {STServer} client-authenticated (@code{guint peer_id})
+Peer passed @code{Authenticate} when a token was configured.
+
+@table @var
+@item peer_id
+Peer id.
+@end table
+
+@end deffn
+
+@deffn Signal {STServer} peer-count-changed (@code{guint n_peers})
+Connected peer count changed.
+
+@table @var
+@item n_peers
+New count.
+@end table
+
+@end deffn
+
+@deffn Signal {STServer} io-list-changed (@code{gboolean inputs_changed}, @code{gboolean outputs_changed})
+The published I/O arrays were replaced or resized.
+
+@table @var
+@item inputs_changed
+@code{TRUE} if inputs changed.
+@item outputs_changed
+@code{TRUE} if outputs changed.
+@end table
+
+@end deffn
+
+@node STClient: Consuming a Service
+@subsection STClient: Consuming a Service
+
+@anchor{api-st-client}
+Living mirror of a remote @code{STServer}. Prefer async start so
+discovery never freezes the main loop. Handshake: optional
+@code{Authenticate}, then snapshot (@code{GetInputs}/@code{GetOutputs}/
+@code{GetStats}), then subscribe.
+
+@deftypefun {STClient *} st_client_new (void)
+Creates an idle client.
+
+Returns: New @code{STClient}.
+
+@end deftypefun
+
+@deftypefun {void} st_client_set_notify_context (STClient *@var{self}, GMainContext *@var{ctx})
+Sets the context for all client GObject signals.
+
+@table @var
+@item self
+Client.
+@item ctx
+Affinity context, or @code{NULL} for default.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {GMainContext *} st_client_get_notify_context (STClient *@var{self})
+Reads the notify context.
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: Borrowed @code{GMainContext}.
+
+@end deftypefun
+
+@deftypefun {void} st_client_set_auth_token (STClient *@var{self}, const gchar *@var{token})
+Sets the shared secret used during handshake. Call before start. Empty/@code{NULL} means anonymous.
+
+@table @var
+@item self
+Client.
+@item token
+Shared secret, or @code{NULL}/empty.
+@end table
+
+Returns: Nothing.
+
+See @ref{peer-auth-token}.
+
+@end deftypefun
+
+@deftypefun {gchar *} st_client_get_auth_token (const STClient *@var{self})
+Reads the configured token.
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: Newly allocated token (transfer full), or @code{NULL}.
+
+@end deftypefun
+
+@node Client Connection State
+@subsubsection Client Connection State
+
+@deftp {Enumeration} STClientState
+@table @code
+@item ST_CLIENT_STATE_IDLE
+Not started / stopped.
+@item ST_CLIENT_STATE_PENDING
+Connect / snapshot / subscribe in progress.
+@item ST_CLIENT_STATE_READY
+Handshake complete; mirrors usable.
+@item ST_CLIENT_STATE_FAILED
+Connection or handshake failed.
+@end table
+@end deftp
+
+@deftypefun {STClientState} st_client_get_state (STClient *@var{self})
+Reads the lifecycle state.
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: Current @code{STClientState}.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_client_is_ready (STClient *@var{self})
+Convenience for @code{state == ST_CLIENT_STATE_READY}.
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: @code{TRUE} if ready.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_client_get_connected (STClient *@var{self})
+Reports whether a D-Bus connection is up (may still be pending handshake).
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: @code{TRUE} if connected.
+
+@end deftypefun
+
+Calling start again while @code{PENDING} or @code{READY} is an
+error—create a new client or wait until the lifecycle ends.
+
+@node Starting a Client
+@subsubsection Starting a Client
+
+@deftypefun {gboolean} st_client_start (STClient *@var{self}, const gchar *@var{address}, guint16 @var{port}, GError **@var{error})
+Synchronous connect, snapshot, and subscribe. Blocks the calling thread.
+
+@table @var
+@item self
+Client.
+@item address
+Peer host/address string.
+@item port
+Peer’s real TCP port (not @code{0}).
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {void} st_client_start_async (STClient *@var{self}, const gchar *@var{address}, guint16 @var{port}, GCancellable *@var{cancellable}, GAsyncReadyCallback @var{callback}, gpointer @var{user_data})
+Asynchronous connect/snapshot/subscribe. Finish with @code{st_client_start_finish}.
+
+@table @var
+@item self
+Client.
+@item address
+Peer host/address.
+@item port
+Peer TCP port.
+@item cancellable
+Optional @code{GCancellable}, or @code{NULL}.
+@item callback
+Completion callback.
+@item user_data
+Closure data for @var{callback}.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_client_start_finish (STClient *@var{self}, GAsyncResult *@var{result}, GError **@var{error})
+Completes @code{st_client_start_async}.
+
+@table @var
+@item self
+Client.
+@item result
+Async result from the callback.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@deftypefun {void} st_client_stop (STClient *@var{self})
+Disconnects and returns toward idle.
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_client_swap (STClient *@var{self}, const gchar *@var{address}, guint16 @var{port}, GError **@var{error})
+Stops and reconnects to a new address/port (synchronous).
+
+@table @var
+@item self
+Client.
+@item address
+New peer address.
+@item port
+New peer port.
+@item error
+Filled on failure.
+@end table
+
+Returns: @code{TRUE} on success.
+
+@end deftypefun
+
+@node Client Signals
+@subsubsection Signals
+
+@anchor{api-st-client-signals}
+Emitted on the client notify context:
+
+@deffn Signal {STClient} state-changed (@code{guint state})
+Lifecycle state changed.
+
+@table @var
+@item state
+@code{STClientState} as @code{guint}.
+@end table
+
+@end deffn
+
+@deffn Signal {STClient} connected (@code{gchar *address})
+Transport connected.
+
+@table @var
+@item address
+Borrowed address string.
+@end table
+
+@end deffn
+
+@deffn Signal {STClient} disconnected (@code{gboolean remote_vanished})
+Transport went down.
+
+@table @var
+@item remote_vanished
+@code{TRUE} if unexpected.
+@end table
+
+@end deffn
+
+@deffn Signal {STClient} connection-failed (@code{gchar *message})
+Connect/handshake failed.
+
+@table @var
+@item message
+Borrowed error text.
+@end table
+
+@end deffn
+
+@deffn Signal {STClient} authenticated ()
+Fired after @code{Authenticate} succeeds when a token was set.
+
+@end deffn
+
+@deffn Signal {STClient} service-info (@code{gchar *name}, @code{gint major}, @code{gint minor}, @code{gint micro})
+Remote service identity from the handshake.
+
+@table @var
+@item name
+Borrowed service name.
+@item major
+Version major.
+@item minor
+Version minor.
+@item micro
+Version micro.
+@end table
+
+@end deffn
+
+@deffn Signal {STClient} io-list-changed (@code{gboolean inputs_changed}, @code{gboolean outputs_changed})
+Remote I/O tables changed.
+
+@table @var
+@item inputs_changed
+Inputs changed.
+@item outputs_changed
+Outputs changed.
+@end table
+
+@end deffn
+
+@deffn Signal {STClient} input-changed (@code{STInput *})
+A mirrored input changed. Borrowed pointer valid only during the handler.
+
+@end deffn
+
+@deffn Signal {STClient} output-changed (@code{STOutput *})
+A mirrored output changed. Borrowed pointer valid only during the handler.
+
+@end deffn
+
+@deffn Signal {STClient} stats-changed (@code{STStats *})
+Remote stats updated. Borrowed pointer valid only during the handler.
+
+@end deffn
+
+The Core attaches to @code{input-changed} / @code{output-changed} /
+@dots{}—not to per-object @code{notify::} on remote mirrors.
+
+@node Remote Resource Access
+@subsubsection Remote Resource Access
+
+Gate on @code{st_client_is_ready} before using mirrors.
+
+@deftypefun {const GPtrArray *} st_client_get_inputs (STClient *@var{self})
+Reads the mirrored inputs.
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: Borrowed array of @code{STInput *}, or empty/unavailable before ready.
+
+@end deftypefun
+
+@deftypefun {const GPtrArray *} st_client_get_outputs (STClient *@var{self})
+Reads the mirrored outputs.
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: Borrowed array of @code{STOutput *}.
+
+@end deftypefun
+
+@deftypefun {GPtrArray *} st_client_dup_inputs (STClient *@var{self})
+Snapshot of mirrored inputs (elements ref’d).
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: New @code{GPtrArray} (transfer full).
+
+@end deftypefun
+
+@deftypefun {GPtrArray *} st_client_dup_outputs (STClient *@var{self})
+Snapshot of mirrored outputs (elements ref’d).
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: New @code{GPtrArray} (transfer full).
+
+@end deftypefun
+
+@deftypefun {const STStats *} st_client_get_stats (STClient *@var{self})
+Reads mirrored stats.
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: Borrowed @code{STStats}, or @code{NULL} if unavailable.
+
+@end deftypefun
+
+@deftypefun {gchar *} st_client_get_service_name (STClient *@var{self})
+Reads the remote service name learned at handshake.
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: Newly allocated name (transfer full), or @code{NULL}.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_client_set_output (STClient *@var{self}, const gchar *@var{name}, double @var{value}, guint64 @var{flags})
+Synchronous remote @code{SetOutput} (value + flags). An async path for the Core hot path is planned.
+
+@table @var
+@item self
+Ready client.
+@item name
+Output identifier on the peer.
+@item value
+Commanded value.
+@item flags
+Flags bitfield to apply with the write.
+@end table
+
+Returns: @code{TRUE} if the peer accepted the call.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_client_set_input (STClient *@var{self}, const gchar *@var{name}, double @var{value}, guint64 @var{flags})
+Synchronous remote @code{SetInput} (rare; used for flag writes and special cases).
+
+@table @var
+@item self
+Ready client.
+@item name
+Input identifier on the peer.
+@item value
+Value to set.
+@item flags
+Flags bitfield to apply.
+@end table
+
+Returns: @code{TRUE} if the peer accepted the call.
+
+@end deftypefun
+
+@node Database Client: STMYSQLClient
+@section Database Client: @code{STMYSQLClient}
+
+@anchor{api-mysql}
+Async MySQL/MariaDB helper used by the Core for labels, history, and
+stats (@file{starter/mysql-client.h}).
+
+@deftypefun {STMYSQLClient *} st_mysql_client_new (const gchar *@var{source}, const gchar *@var{host}, guint16 @var{port}, const char *@var{user}, const gchar *@var{pass}, const gchar *@var{db_name}, GError **@var{error})
+Creates a client and begins connecting. @var{db_name} is required (non-empty valid identifier). May return an object in degraded state if connect fails.
+
+@table @var
+@item source
+Logical source label for logs/history attribution.
+@item host
+Database host.
+@item port
+Database TCP port.
+@item user
+Database user.
+@item pass
+Database password.
+@item db_name
+Schema name (required).
+@item error
+Filled when construction fails hard (e.g. invalid @var{db_name}).
+@end table
+
+Returns: New @code{STMYSQLClient}, or @code{NULL} on invalid arguments.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_mysql_client_validate_db_name (const gchar *@var{name}, GError **@var{error})
+Validates a schema name before use.
+
+@table @var
+@item name
+Candidate identifier.
+@item error
+Filled with the reason on failure.
+@end table
+
+Returns: @code{TRUE} if acceptable.
+
+@end deftypefun
+
+@deftp {Enumeration} STMYSQLClientState
+@table @code
+@item ST_MYSQL_CLIENT_STATE_IDLE
+Not connected.
+@item ST_MYSQL_CLIENT_STATE_CONNECTING
+Connect in progress.
+@item ST_MYSQL_CLIENT_STATE_READY
+Ready to enqueue work.
+@item ST_MYSQL_CLIENT_STATE_FAILED
+Connection failed.
+@end table
+@end deftp
+
+@deftypefun {STMYSQLClientState} st_mysql_client_get_state (STMYSQLClient *@var{self})
+Reads connection state.
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: Current state.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_mysql_client_is_ready (STMYSQLClient *@var{self})
+Convenience for ready state.
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: @code{TRUE} if ready.
+
+@end deftypefun
+
+@deftypefun {void} st_mysql_client_set_notify_context (STMYSQLClient *@var{self}, GMainContext *@var{ctx})
+Sets affinity for client signals.
+
+@table @var
+@item self
+Client.
+@item ctx
+Context, or @code{NULL} for default.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {GMainContext *} st_mysql_client_get_notify_context (STMYSQLClient *@var{self})
+Reads notify affinity.
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: Borrowed @code{GMainContext}.
+
+@end deftypefun
+
+@deftypefun {void} st_mysql_client_set_max_queue_depth (STMYSQLClient *@var{self}, guint @var{depth})
+Bounds the async write queue (default 1024). Useful for tests/ops.
+
+@table @var
+@item self
+Client.
+@item depth
+Maximum queued operations.
+@end table
+
+Returns: Nothing.
+
+@end deftypefun
+
+@deftypefun {guint} st_mysql_client_get_queue_depth (STMYSQLClient *@var{self})
+Reads the current queue depth.
+
+@table @var
+@item self
+Client.
+@end table
+
+Returns: Number of queued operations.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_mysql_client_store_input_label (STMYSQLClient *@var{self}, const STInput *@var{input}, GError **@var{error})
+Enqueues an upsert of the input’s label metadata.
+
+@table @var
+@item self
+Client.
+@item input
+Source input.
+@item error
+Filled if enqueue fails.
+@end table
+
+Returns: @code{TRUE} if queued; completion/failure arrives via signals.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_mysql_client_store_output_label (STMYSQLClient *@var{self}, const STOutput *@var{output}, GError **@var{error})
+Enqueues an upsert of the output’s label metadata.
+
+@table @var
+@item self
+Client.
+@item output
+Source output.
+@item error
+Filled if enqueue fails.
+@end table
+
+Returns: @code{TRUE} if queued.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_mysql_client_store_history (STMYSQLClient *@var{self}, const gchar *@var{name}, gdouble @var{value}, guint64 @var{flags}, GError **@var{error})
+Enqueues a history row for an I/O identifier.
+
+@table @var
+@item self
+Client.
+@item name
+I/O identifier.
+@item value
+Sample value.
+@item flags
+Flags at sample time.
+@item error
+Filled if enqueue fails.
+@end table
+
+Returns: @code{TRUE} if queued.
+
+@end deftypefun
+
+@deftypefun {gdouble} st_mysql_client_get_last_history_value (STMYSQLClient *@var{self}, const char *@var{name}, GError **@var{error})
+Reads the most recent history value for @var{name} (may block/query depending on implementation path).
+
+@table @var
+@item self
+Client.
+@item name
+I/O identifier.
+@item error
+Filled on failure.
+@end table
+
+Returns: Last value, or an invalid sentinel on failure.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_mysql_client_store_stats (STMYSQLClient *@var{self}, const STStats *@var{stats}, GError **@var{error})
+Enqueues a stats upsert for the service named in @var{stats}.
+
+@table @var
+@item self
+Client.
+@item stats
+Stats object.
+@item error
+Filled if enqueue fails.
+@end table
+
+Returns: @code{TRUE} if queued.
+
+@end deftypefun
+
+@node MySQL Client Signals
+@subsection Signals
+
+Emitted on the notify context. Borrowed strings are valid only during
+the handler. @code{store_*} return whether queued; success/fail arrive
+via these signals.
+
+@deffn Signal {STMYSQLClient} state-changed (@code{guint state})
+Connection state changed.
+
+@table @var
+@item state
+@code{STMYSQLClientState} as @code{guint}.
+@end table
+
+@end deffn
+
+@deffn Signal {STMYSQLClient} connected ()
+Database connection established.
+
+@end deffn
+
+@deffn Signal {STMYSQLClient} disconnected ()
+Database connection closed.
+
+@end deffn
+
+@deffn Signal {STMYSQLClient} connection-failed (@code{gchar *message})
+Connect failed.
+
+@table @var
+@item message
+Borrowed error text.
+@end table
+
+@end deffn
+
+@deffn Signal {STMYSQLClient} query-failed (@code{gchar *op}, @code{gchar *message})
+A queued operation failed.
+
+@table @var
+@item op
+Borrowed operation tag.
+@item message
+Borrowed error text.
+@end table
+
+@end deffn
+
+@deffn Signal {STMYSQLClient} history-stored (@code{gchar *name}, @code{gdouble value}, @code{guint64 flags})
+History write completed.
+
+@table @var
+@item name
+I/O id.
+@item value
+Stored value.
+@item flags
+Stored flags.
+@end table
+
+@end deffn
+
+@deffn Signal {STMYSQLClient} stats-stored (@code{gchar *service_name})
+Stats write completed.
+
+@table @var
+@item service_name
+Borrowed service name.
+@end table
+
+@end deffn
+
+@deffn Signal {STMYSQLClient} label-stored (@code{gchar *name}, @code{gchar *type})
+Label write completed.
+
+@table @var
+@item name
+I/O id.
+@item type
+@code{"STInput"} or @code{"STOutput"}.
+@end table
+
+@end deffn
+
+@node Service D-Bus Constants
+@section Service D-Bus Constants
+
+Shared peer path/interface from @file{starter/service-dbus.h}:
+
+@defvr {Macro} ST_SERVICE_DBUS_PATH
+Object path string @code{"/org/starter/service"}.
+@end defvr
+
+@defvr {Macro} ST_SERVICE_DBUS_INTERFACE
+Interface name @code{"org.starter.Service"}.
+@end defvr
+
+@deftypefun {gchar *} st_peer_connection_info (GDBusConnection *@var{connection})
+Builds a short peer description for logs / @code{STServerPeer.info} (credentials or @code{tcp:@dots{}}).
+
+@table @var
+@item connection
+Peer D-Bus connection.
+@end table
+
+Returns: Newly allocated string (transfer full); never @code{NULL}.
+
+@end deftypefun
+

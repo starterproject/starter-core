@@ -1,0 +1,11 @@
+prefix=@prefix@
+exec_prefix=@exec_prefix@
+libdir=@libdir@
+includedir=@includedir@
+
+Name: @PACKAGE_NAME@
+Description: STARTER Core library (peer I/O, mDNS, MySQL helpers)
+Version: @PACKAGE_VERSION@
+Requires.private: glib-2.0 gobject-2.0 gio-2.0 gio-unix-2.0 avahi-glib avahi-client mysqlclient
+Cflags: -I${includedir}
+Libs: -L${libdir} -lstarter-core

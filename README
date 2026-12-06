@@ -1,0 +1,108 @@
+STARTER - Simple disTributed smaRT controllER
+
+1. OVERVIEW
+===========
+
+STARTER (Simple disTributed smaRT controllER) is a core system for
+distributed control environments. It coordinates multiple nodes through
+a lightweight communication stack:
+
+* Discovery: mDNS (Multicast DNS) for automatic peer discovery.
+* Communication: D-Bus over TCP (GDBus) between Core and peer services;
+  not limited to the system bus.
+
+For more detailed information, consult the technical manual in the
+'doc' directory (sources: starter-core.texi; PDF: doc/starter-core.pdf).
+Rebuild the PDF with: make -C doc pdf
+
+2. PREREQUISITES
+================
+
+To build and run STARTER, you need the following dependencies:
+* GLib 2.0 (libglib2.0-dev), GLib >= 2.44
+* Avahi / mDNS stack (libavahi-client-dev, libavahi-glib-dev)
+* MySQL / MariaDB client (default-libmysqlclient-dev or equivalent)
+* Autotools (autoconf, automake, libtool, pkg-config)
+* flex and bison (or byacc/yacc) — required to build the rules lexer/parser
+* Texinfo (makeinfo) — required by configure; also used to build the manual
+* For `make pdf`: TeX Live (`texlive-base`; add `texlive-fonts-recommended`
+  if you need Euro/extra fonts)
+* Optional: systemd (for unit install path via systemd.pc)
+
+configure fails if any of the required tools or pkg-config modules above
+are missing (including GLib/Avahi/MySQL .pc files, flex, bison/yacc,
+makeinfo, glib-compile-schemas).
+
+On Debian/Ubuntu (example):
+  sudo apt install build-essential autoconf automake libtool pkg-config \
+    flex bison \
+    libglib2.0-dev libavahi-client-dev libavahi-glib-dev \
+    default-libmysqlclient-dev texinfo
+
+3. BUILDING FROM SOURCE
+=======================
+
+From a release tarball, configure and build directly. To regenerate the
+Autotools build files when needed:
+
+    $ autoreconf -i          # optional: regenerate Autotools files
+    $ ./configure
+    $ make
+    $ make check             # optional: unit tests (slow; stress the Core)
+    $ sudo make install
+
+The remote debug server (GDBus) is enabled by default. To build without it:
+
+    $ ./configure --disable-debug-server
+
+Do not use a project-specific autogen script; autoreconf picks the host
+autoconf/automake/libtool versions correctly.
+
+Database connection (including schema name) uses gsettings keys
+db-host, db-port, db-user, db-pass, and db-name (default STARTER).
+Peer D-Bus auth uses auth-token (empty = anonymous) or --auth-token;
+see the manual sections Configuration and Communication via D-Bus RPC.
+
+Translations / gettext (po/) are not used in this package yet; messages
+are English-only by design for now.
+
+4. CONFIGURATION
+================
+
+STARTER can run under systemd. `make install` installs the unit file
+`starter-core.service` (when a systemd unit directory is available) but
+does not enable or start it. After configuring rules and GSettings:
+
+    $ sudo systemctl enable --now starter-core.service
+
+Override the unit directory if needed:
+
+    $ ./configure --with-systemdsystemunitdir=/path/to/units
+    $ ./configure --with-systemdsystemunitdir=no   # skip unit install
+
+Live rules belong at $(sysconfdir)/starter/rules.conf; the package
+installs only rules.conf.example.
+
+5. CHANGE HISTORY
+=================
+
+User-visible changes are summarized in the NEWS file. The ChangeLog
+file records a chronological list of significant changes.
+
+6. LICENSE
+==========
+
+The STARTER project uses a dual-licensing strategy:
+* The core system and executable examples are distributed under the
+  GNU General Public License (GPL) version 3 or later.
+  See the 'COPYING' file for details.
+* The STARTER library components are distributed under the
+  GNU Lesser General Public License (LGPL) version 3 or later.
+  See the 'COPYING.LESSER' file for details.
+
+7. AUTHORS
+==========
+
+See the AUTHORS file for a complete list of contributors.
+Bug reports: brncrs@gmail.com
+Homepage: https://starter-project.org

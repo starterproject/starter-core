@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<node name="/org/starter/service">
+  <interface name="org.starter.Service">
+    <method name="Authenticate">
+      <arg direction="in" type="s" name="token"/>
+      <arg direction="out" type="b" name="ok"/>
+    </method>
+    <method name="GetName">
+      <arg direction="out" type="s" name="name"/>
+    </method>
+    <method name="GetVersion">
+      <arg direction="out" type="(iii)" name="version"/>
+    </method>
+    <method name="GetInputs">
+      <arg direction="out" type="a{s(siddddt)}" name="inputs"/>
+    </method>
+    <method name="GetOutputs">
+      <arg direction="out" type="a{s(siddddt)}" name="outputs"/>
+    </method>
+    <method name="SetOutput">
+      <arg direction="in" type="s" name="id"/>
+      <arg direction="in" type="d" name="value"/>
+      <arg direction="in" type="t" name="flags"/>
+      <arg direction="out" type="i" name="error"/>
+    </method>
+    <method name="SetInput">
+      <arg direction="in" type="s" name="id"/>
+      <arg direction="in" type="d" name="value"/>
+      <arg direction="in" type="t" name="flags"/>
+      <arg direction="out" type="i" name="error"/>
+    </method>
+    <method name="GetStats">
+      <arg direction="out" type="(sddddddddddddddddddddddddddd)" name="stats"/>
+    </method>
+    <signal name="InputChanged">
+      <arg name="object" type="{s(siddddt)}"/>
+    </signal>
+    <signal name="OutputChanged">
+      <arg name="object" type="{s(siddddt)}"/>
+    </signal>
+    <signal name="StatsChanged">
+      <arg name="object" type="(sddddddddddddddddddddddddddd)"/>
+    </signal>
+    <signal name="IoListChanged">
+      <arg name="inputs_changed" type="b"/>
+      <arg name="outputs_changed" type="b"/>
+    </signal>
+  </interface>
+</node>
