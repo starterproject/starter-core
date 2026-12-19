@@ -723,10 +723,10 @@ AM_LDFLAGS = $(ST_CORE_LIBS) -L$(top_builddir)/lib -lstarter-core -lm
 test_defs_SOURCES = test-defs.c
 test_defs_CFLAGS = $(AM_CFLAGS)
 test_defs_LDADD = $(AM_LDFLAGS)
-test_input_SOURCES = test-input.c
+test_input_SOURCES = test-input.c test-io-notify.h
 test_input_CFLAGS = $(AM_CFLAGS)
 test_input_LDADD = $(AM_LDFLAGS) 
-test_output_SOURCES = test-output.c
+test_output_SOURCES = test-output.c test-io-notify.h
 test_output_CFLAGS = $(AM_CFLAGS)
 test_output_LDADD = $(AM_LDFLAGS) 
 test_stats_SOURCES = test-stats.c
@@ -743,6 +743,9 @@ test_mysql_client_CFLAGS = $(AM_CFLAGS)
 test_mysql_client_LDFLAGS = -export-dynamic
 test_mysql_client_LDADD = $(AM_LDFLAGS) -ldl
 test_mysql_client_DEPENDENCIES = .libs/libmysqlmock.so
+
+# Mock is built as a shared object, not linked into the test program.
+EXTRA_DIST = mysql-mock.c test-io-notify.h
 test_server_SOURCES = test-server.c
 test_server_CFLAGS = $(AM_CFLAGS)
 test_server_LDADD = $(AM_LDFLAGS) 
@@ -1786,7 +1789,8 @@ uninstall-am:
 # Build the MySQL mock shared object before running tests
 .libs/libmysqlmock.so: mysql-mock.c
 	@mkdir -p .libs
-	$(CC) -shared -fPIC -o .libs/libmysqlmock.so $(srcdir)/mysql-mock.c $(test_mysql_client_CFLAGS)
+	$(CC) -shared -fPIC -o .libs/libmysqlmock.so $(srcdir)/mysql-mock.c \
+		$(test_mysql_client_CFLAGS) $(test_mysql_client_LDADD)
 
 # Tell versions [3.59,3.63) of GNU make to not export all variables.
 # Otherwise a system limit (for SysV at least) may be exceeded.

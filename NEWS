@@ -1,5 +1,18 @@
 STARTER NEWS — User visible changes
 
+* Version 0.2.0 (2026-12-19) [Christian Brunello]
+
+- At startup the Core connects to MySQL/MariaDB and ensures the plant
+  schema (CREATE DATABASE / CREATE TABLE IF NOT EXISTS). If connect or
+  schema preparation fails, it logs a warning and continues without
+  history persistence.
+- New command-line option --no-mysql: skip MySQL entirely (no connect,
+  schema ensure, or history/labels/stats persistence).
+- libstarter-core: st_mysql_client_ensure_schema(); the writer account
+  needs CREATE privileges so the Core can create a missing schema.
+- mDNS discovery ignores empty or otherwise invalid Avahi service types
+  instead of treating a failed browser create as a hard error.
+
 * Version 0.1.0 (2026-11-15) [Christian Brunello]
 
 - First release of starter-core: plant controller with rules language,

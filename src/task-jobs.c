@@ -824,6 +824,9 @@ st_core_task_jobs_submit_store_history (STCore * self, const gchar * name,
   STCoreTask *task;
   GError *error = NULL;
 
+  if (self == NULL || self->mysql == NULL)
+    return TRUE;
+
   job = g_new0 (HistoryJob, 1);
   job->core = self;
   job->name = g_strdup (name);
@@ -852,6 +855,9 @@ st_core_task_jobs_submit_store_stats (STCore * self, STStats * stats)
   STCoreTask *task;
   GError *error = NULL;
 
+  if (self == NULL || self->mysql == NULL)
+    return TRUE;
+
   job = g_new0 (StatsJob, 1);
   job->core = self;
   job->stats = g_object_ref (stats);
@@ -877,6 +883,9 @@ st_core_task_jobs_submit_seed_peer_history (STCore * self, STClient * client)
   SeedJob *job;
   STCoreTask *task;
   GError *error = NULL;
+
+  if (self == NULL || self->mysql == NULL || client == NULL)
+    return TRUE;
 
   job = g_new0 (SeedJob, 1);
   job->core = self;

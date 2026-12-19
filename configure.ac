@@ -17,7 +17,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 # Process this file with autoconf to produce configure.
 
-AC_INIT([starter-core], [0.1.0], [startercontroller@gmail.com],
+AC_INIT([starter-core], [0.2.0], [startercontroller@gmail.com],
         [starter-core], [https://starter-project.org])
 AC_CONFIG_SRCDIR([src/main.c])
 AC_CONFIG_HEADERS([src/config.h])

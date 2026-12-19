@@ -423,15 +423,19 @@ File: starter-core.info,  Node: Database Initialization,  Next: Download and Ins
 2.2.2 Database Initialization
 -----------------------------
 
-Before launching the Core, you need a place for it to store its
-"memory."  Create a MariaDB/MySQL database—either locally or on a remote
-server.  The default schema name is 'STARTER'; you can choose another
-name and point the Core at it with the 'db-name' setting (see *note
-Configuration::).
+At every startup (unless you pass '--no-mysql'), the Core connects to
+MariaDB/MySQL and ensures the schema exists: 'CREATE DATABASE IF NOT
+EXISTS' plus 'CREATE TABLE IF NOT EXISTS' for 'labels', 'history',
+'stats', and 'health_checks'.  The default schema name is 'STARTER';
+override it with 'db-name' (*note Configuration::).
 
-The database requires three specific tables: 'labels', 'history', and
-'stats'.  You can find the exact SQL schema and creation scripts in
-*note Database Schema & Initialization::.
+The database user needs rights to create the schema when it is missing
+('CREATE' on '*.*' for the database, plus
+'SELECT'/'INSERT'/'UPDATE'/'DELETE'/'CREATE'/'INDEX'/'REFERENCES' on the
+plant schema).  If connect or schema preparation fails, the Core logs a
+warning and continues _without_ history persistence (same runtime effect
+as '--no-mysql').  Reference SQL lives in *note Database Schema &
+Initialization::.
 
 
 File: starter-core.info,  Node: Download and Installation,  Next: Configuration,  Prev: Database Initialization,  Up: System Preparation
@@ -493,12 +497,12 @@ the library.
      gsettings set org.starter.core debug-auth-token \
        'DEBUG_SECRET_OR_EMPTY'
 
-     Note: Give that database user read/write rights on the
-     schema—history and labels need somewhere to land.  And remember: a
-     command-line '--db-*', '--auth-token', or '--debug-auth-token'
-     always overrides 'gsettings', which is handy when you want a
-     sandbox without touching production (*note The Override
-     Hierarchy::).
+     Note: Give that database user create plus read/write rights on the
+     schema—history and labels need somewhere to land, and the Core may
+     create missing tables at startup.  A command-line '--db-*',
+     '--no-mysql', '--auth-token', or '--debug-auth-token' always
+     overrides 'gsettings', which is handy when you want a sandbox
+     without touching production (*note The Override Hierarchy::).
 
 
 File: starter-core.info,  Node: Where to go from here?,  Prev: Configuration,  Up: System Preparation
@@ -1125,6 +1129,9 @@ Option  Long option            Description
 '-h'    '--help'               Show all available help options and exit.
 '-n'    '--no-discovery'       Disable the automatic discovery of
                                network devices/services.
+        '--no-mysql'           Disable MySQL entirely (no connect,
+                               schema ensure, or history/labels/stats
+                               persistence).
 '-m'    '--service-match'      Regular expression to filter recognized
                                services.  Default: ''^(STARTER:|ST:).*''
 '-R'    '--rules'              Specify a custom path to a rules file
@@ -1132,7 +1139,8 @@ Option  Long option            Description
 '-P'    '--rules-preprocessor' Define a specific command to preprocess
                                the rules file on the fly.
         '--db-host' ...        Override matching 'gsettings' keys
-        '--db-name'            (*note Configuration::).
+        '--db-name'            (*note Configuration::).  Ignored with
+                               '--no-mysql'.
         '--auth-token'         Peer auth token; empty = anonymous
                                (*note peer-auth-token::).
         '--debug-auth-token'   Debug D-Bus auth token; empty = anonymous
@@ -1896,9 +1904,8 @@ ecosystem.  For the Core to manage persistence, track event history, and
 monitor system performance, it requires a solid and correctly configured
 storage infrastructure.
 
-This appendix provides the SQL queries necessary to initialize the
-MariaDB/MySQL database, which should be named 'STARTER'.  The schema is
-built around three foundational tables:
+The Core applies an equivalent idempotent schema at startup.  The plant
+schema (default name 'STARTER') is built around these tables:
 
 'labels'
      Maps I/O identifiers to human-readable descriptions and metadata.
@@ -1908,6 +1915,9 @@ built around three foundational tables:
 'stats'
      Dedicated to gathering diagnostic data and runtime statistics from
      your various services.
+'health_checks'
+     Latest host health probe rows (written by deployment health
+     scripts, not by the Core I/O path).
 
 CREATE DATABASE STARTER;
 
@@ -4473,9 +4483,11 @@ stats ('starter/mysql-client.h').
  -- Function: STMYSQLClient * st_mysql_client_new (const gchar *SOURCE,
           const gchar *HOST, guint16 PORT, const char *USER, const gchar
           *PASS, const gchar *DB_NAME, GError **ERROR)
-     Creates a client and begins connecting.  DB_NAME is required
-     (non-empty valid identifier).  May return an object in degraded
-     state if connect fails.
+     Creates a client, connects to the server without selecting a
+     schema, then runs 'st_mysql_client_ensure_schema'.  DB_NAME is
+     required (non-empty valid identifier).  On connect or schema
+     failure the object is returned in 'FAILED' state with ERROR set
+     (the Core discards it and continues without MySQL).
 
      SOURCE
           Logical source label for logs/history attribution.
@@ -4490,7 +4502,8 @@ stats ('starter/mysql-client.h').
      DB_NAME
           Schema name (required).
      ERROR
-          Filled when construction fails hard (e.g.  invalid DB_NAME).
+          Filled on invalid DB_NAME, connect failure, or schema ensure
+          failure.
 
      Returns: New 'STMYSQLClient', or 'NULL' on invalid arguments.
 
@@ -4504,6 +4517,20 @@ stats ('starter/mysql-client.h').
           Filled with the reason on failure.
 
      Returns: 'TRUE' if acceptable.
+
+ -- Function: gboolean st_mysql_client_ensure_schema (STMYSQLClient
+          *SELF, GError **ERROR)
+     Idempotent schema preparation: 'CREATE DATABASE IF NOT EXISTS',
+     select the schema, then 'CREATE TABLE IF NOT EXISTS' for 'labels',
+     'history', 'stats', and 'health_checks'.  Requires an established
+     server connection.  On failure the client is moved to 'FAILED'.
+
+     SELF
+          Client instance.
+     ERROR
+          Filled with the MySQL error on failure.
+
+     Returns: 'TRUE' on success.
 
  -- Enumeration: STMYSQLClientState
      'ST_MYSQL_CLIENT_STATE_IDLE'
@@ -6141,120 +6168,120 @@ Node: A Quick Disclaimer14890
 Node: System Preparation15475
 Node: Dependencies16264
 Node: Database Initialization17536
-Node: Download and Installation18213
-Node: Configuration19306
-Node: Where to go from here?21101
-Node: The Rules File: Where the Magic Happens21797
-Node: Identifiers: The Power of Abstraction23317
-Node: The Anatomy of a Logic Block24334
-Node: Connecting the Dots: Events in Action25105
-Node: Dynamic Control: The TRIGGER Construct26789
-Node: Choosing Your Tool27831
-Node: Examples28486
-Node: Variables: The Connective Tissue29112
-Node: The Power of Propagation29837
-Node: How the System "Thinks"30394
-Node: Why Use Variables?31149
-Node: Expressions: The Engine of STARTER31876
-Node: Constant Values and Types32586
-Node: Boolean Logic: Everything is a Number33151
-Node: Comparison and Logical Operators34090
-Node: Mathematical Operators35091
-Node: Built-in Functions35850
-Node: I/O Flags in Rules36654
-Node: The Mechanics of Evaluation: Snapshots vs. Live Streams38038
-Node: The EVAL Function: Killing the Link39420
-Node: Why This Matters: Architectural Elegance40413
-Node: The Boot-Time Paradox41249
-Node: Preprocessing: The Secret Weapon41928
-Node: Power Unleashed: The M4 Default42867
-Node: Swapping the Engine43580
-Node: Command Line Options: Taking the Reins44456
-Node: Advanced Orchestration46981
-Node: The Override Hierarchy48059
-Node: System Architecture: Under the Hood48767
-Node: A Truly Distributed Ecosystem49331
-Node: ZeroConf: Plug & Play Reality50258
-Node: Communication via D-Bus RPC50954
-Node: The Operational Loop51876
-Node: The Debug Server52669
-Node: Connecting to the Debug Endpoint53590
-Ref: debug-auth-token54313
-Node: Debug Methods54757
-Node: Debug Signals57653
-Node: Pause Semantics59005
-Node: The starter-core Library: Building Your Own Ecosystem59666
-Node: The Skeleton: first-service.c60447
-Node: Compiling and Running61870
-Node: Breaking Down the Code62688
-Node: Adding Substance: Inputs and Outputs63476
-Node: The Anatomy of an I/O Object64686
-Node: The Power of Flags: Customizing I/O Behavior65513
-Node: Signals: The Reactive Core66514
-Node: Input vs. Output: What's the difference?67599
-Node: The Grand Finale: Bridging Code and Logic68193
-Node: The Living Service: first-service-v3.c68936
-Node: The Rule: Closing the Loop71519
-Node: The Result: A Symphony of Data72034
-Node: Conclusions: The World is Your Input73020
-Node: Thinking in STARTER73572
-Node: The Power of Generalization74410
-Node: Where Will You Take It?74994
-Node: Database Schema & Initialization75760
-Node: API Reference79002
-Node: Error Handling80415
-Node: STError80884
-Node: Error Quarks and Macros82100
-Node: API Definitions: Constants and Enumerations82671
-Node: I/O Flags83061
-Ref: api-io-flags83216
-Node: STUnit Enumeration84970
-Node: Special Constants89441
-Node: STVersion89771
-Node: STInput: The Sensor Abstraction90310
-Ref: api-st-input90531
-Node: STInput Lifecycle Management90938
-Node: STInput Properties and Notify92967
-Ref: api-io-notify93215
-Node: STInput Metadata Accessors93631
-Node: Range and Value Control95869
-Node: STOutput: The Actuator Abstraction98500
-Ref: api-st-output98762
-Node: STOutput Lifecycle Management99069
-Node: STOutput Metadata Accessors100700
-Node: Value and State Control102665
-Node: Network Discovery: mDNS and Service Location105121
-Ref: api-mdns105413
-Node: STMDNSService: Service Representation105593
-Node: STMDNSService Property Accessors107066
-Node: STMDNS: The Discovery Engine111574
-Node: STMDNS Signals113904
-Node: System Statistics: Performance Monitoring114433
-Node: STStats: The Telemetry Container114999
-Node: Metric Accessors117105
-Node: STStatsCollector: The Abstract Engine123891
-Node: STProcessStatsCollector: Process Monitoring124790
-Node: Services and Communication: Server and Client125484
-Node: STServer: Publishing a Service125940
-Ref: api-st-server126171
-Ref: peer-auth-token126294
-Node: Service Metadata129976
-Node: Server Peers133000
-Node: Server Signals134285
-Node: STClient: Consuming a Service135630
-Ref: api-st-client135859
-Node: Client Connection State137265
-Node: Starting a Client138450
-Node: Client Signals140444
-Ref: api-st-client-signals140620
-Node: Remote Resource Access142324
-Node: Database Client: STMYSQLClient144640
-Ref: api-mysql144887
-Node: MySQL Client Signals149512
-Node: Service D-Bus Constants150942
-Node: GNU General Public License151651
-Node: GNU Lesser General Public License189534
-Node: GNU Free Documentation License198341
+Node: Download and Installation18480
+Node: Configuration19573
+Node: Where to go from here?21431
+Node: The Rules File: Where the Magic Happens22127
+Node: Identifiers: The Power of Abstraction23647
+Node: The Anatomy of a Logic Block24664
+Node: Connecting the Dots: Events in Action25435
+Node: Dynamic Control: The TRIGGER Construct27119
+Node: Choosing Your Tool28161
+Node: Examples28816
+Node: Variables: The Connective Tissue29442
+Node: The Power of Propagation30167
+Node: How the System "Thinks"30724
+Node: Why Use Variables?31479
+Node: Expressions: The Engine of STARTER32206
+Node: Constant Values and Types32916
+Node: Boolean Logic: Everything is a Number33481
+Node: Comparison and Logical Operators34420
+Node: Mathematical Operators35421
+Node: Built-in Functions36180
+Node: I/O Flags in Rules36984
+Node: The Mechanics of Evaluation: Snapshots vs. Live Streams38368
+Node: The EVAL Function: Killing the Link39750
+Node: Why This Matters: Architectural Elegance40743
+Node: The Boot-Time Paradox41579
+Node: Preprocessing: The Secret Weapon42258
+Node: Power Unleashed: The M4 Default43197
+Node: Swapping the Engine43910
+Node: Command Line Options: Taking the Reins44786
+Node: Advanced Orchestration47552
+Node: The Override Hierarchy48630
+Node: System Architecture: Under the Hood49338
+Node: A Truly Distributed Ecosystem49902
+Node: ZeroConf: Plug & Play Reality50829
+Node: Communication via D-Bus RPC51525
+Node: The Operational Loop52447
+Node: The Debug Server53240
+Node: Connecting to the Debug Endpoint54161
+Ref: debug-auth-token54884
+Node: Debug Methods55328
+Node: Debug Signals58224
+Node: Pause Semantics59576
+Node: The starter-core Library: Building Your Own Ecosystem60237
+Node: The Skeleton: first-service.c61018
+Node: Compiling and Running62441
+Node: Breaking Down the Code63259
+Node: Adding Substance: Inputs and Outputs64047
+Node: The Anatomy of an I/O Object65257
+Node: The Power of Flags: Customizing I/O Behavior66084
+Node: Signals: The Reactive Core67085
+Node: Input vs. Output: What's the difference?68170
+Node: The Grand Finale: Bridging Code and Logic68764
+Node: The Living Service: first-service-v3.c69507
+Node: The Rule: Closing the Loop72090
+Node: The Result: A Symphony of Data72605
+Node: Conclusions: The World is Your Input73591
+Node: Thinking in STARTER74143
+Node: The Power of Generalization74981
+Node: Where Will You Take It?75565
+Node: Database Schema & Initialization76331
+Node: API Reference79650
+Node: Error Handling81063
+Node: STError81532
+Node: Error Quarks and Macros82748
+Node: API Definitions: Constants and Enumerations83319
+Node: I/O Flags83709
+Ref: api-io-flags83864
+Node: STUnit Enumeration85618
+Node: Special Constants90089
+Node: STVersion90419
+Node: STInput: The Sensor Abstraction90958
+Ref: api-st-input91179
+Node: STInput Lifecycle Management91586
+Node: STInput Properties and Notify93615
+Ref: api-io-notify93863
+Node: STInput Metadata Accessors94279
+Node: Range and Value Control96517
+Node: STOutput: The Actuator Abstraction99148
+Ref: api-st-output99410
+Node: STOutput Lifecycle Management99717
+Node: STOutput Metadata Accessors101348
+Node: Value and State Control103313
+Node: Network Discovery: mDNS and Service Location105769
+Ref: api-mdns106061
+Node: STMDNSService: Service Representation106241
+Node: STMDNSService Property Accessors107714
+Node: STMDNS: The Discovery Engine112222
+Node: STMDNS Signals114552
+Node: System Statistics: Performance Monitoring115081
+Node: STStats: The Telemetry Container115647
+Node: Metric Accessors117753
+Node: STStatsCollector: The Abstract Engine124539
+Node: STProcessStatsCollector: Process Monitoring125438
+Node: Services and Communication: Server and Client126132
+Node: STServer: Publishing a Service126588
+Ref: api-st-server126819
+Ref: peer-auth-token126942
+Node: Service Metadata130624
+Node: Server Peers133648
+Node: Server Signals134933
+Node: STClient: Consuming a Service136278
+Ref: api-st-client136507
+Node: Client Connection State137913
+Node: Starting a Client139098
+Node: Client Signals141092
+Ref: api-st-client-signals141268
+Node: Remote Resource Access142972
+Node: Database Client: STMYSQLClient145288
+Ref: api-mysql145535
+Node: MySQL Client Signals150857
+Node: Service D-Bus Constants152287
+Node: GNU General Public License152996
+Node: GNU Lesser General Public License190879
+Node: GNU Free Documentation License199686
 
 End Tag Table
 

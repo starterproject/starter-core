@@ -129,6 +129,8 @@ parse_command_line (STCore * self, int *argc, char ***argv)
      NULL},
     {"no-discovery", 'n', 0, G_OPTION_ARG_NONE, &self->no_discovery,
      "Do not discovery devices", NULL},
+    {"no-mysql", 0, 0, G_OPTION_ARG_NONE, &self->no_mysql,
+     "Disable MySQL (no history/labels/stats persistence)", NULL},
     {"rules", 'R', 0, G_OPTION_ARG_STRING, &self->rules_file,
      "Path to rules file", NULL},
     {"rules-preprocessor", 'P', 0, G_OPTION_ARG_STRING,
@@ -602,60 +604,72 @@ main (int argc, char *argv[])
   self.all_inputs = st_core_setup_inputs_hash_table (&self);
   self.all_outputs = st_core_setup_outputs_hash_table (&self);
 
-  db_host = self.db_host_override != NULL
-    ? g_strdup (self.db_host_override)
-    : g_settings_get_string (self.settings, "db-host");
-  db_port = self.db_port_override >= 0
-    ? (guint) self.db_port_override
-    : (guint) g_settings_get_int (self.settings, "db-port");
-  db_user = self.db_user_override != NULL
-    ? g_strdup (self.db_user_override)
-    : g_settings_get_string (self.settings, "db-user");
-  db_pass = self.db_pass_override != NULL
-    ? g_strdup (self.db_pass_override)
-    : g_settings_get_string (self.settings, "db-pass");
-  {
-    g_autofree gchar *db_name = NULL;
-
-    db_name = self.db_name_override != NULL
-      ? g_strdup (self.db_name_override)
-      : g_settings_get_string (self.settings, "db-name");
-    passlen = strlen (db_pass);
-
-    if (db_name == NULL || db_name[0] == '\0')
+  if (self.no_mysql)
+    {
+      self.mysql = NULL;
+      LOGI
+	("MySQL disabled (--no-mysql); history/labels/stats persistence off");
+    }
+  else
+    {
+      db_host = self.db_host_override != NULL
+	? g_strdup (self.db_host_override)
+	: g_settings_get_string (self.settings, "db-host");
+      db_port = self.db_port_override >= 0
+	? (guint) self.db_port_override
+	: (guint) g_settings_get_int (self.settings, "db-port");
+      db_user = self.db_user_override != NULL
+	? g_strdup (self.db_user_override)
+	: g_settings_get_string (self.settings, "db-user");
+      db_pass = self.db_pass_override != NULL
+	? g_strdup (self.db_pass_override)
+	: g_settings_get_string (self.settings, "db-pass");
       {
-	LOGE ("database name not configured (set org.starter.core db-name or "
-	      "use --db-name)");
-	exit (EXIT_FAILURE);
+	g_autofree gchar *db_name = NULL;
+
+	db_name = self.db_name_override != NULL
+	  ? g_strdup (self.db_name_override)
+	  : g_settings_get_string (self.settings, "db-name");
+	passlen = strlen (db_pass);
+
+	if (db_name == NULL || db_name[0] == '\0')
+	  {
+	    LOGE ("database name not configured (set org.starter.core "
+		  "db-name or use --db-name)");
+	    exit (EXIT_FAILURE);
+	  }
+
+	{
+	  GError *mysql_error = NULL;
+
+	  self.mysql =
+	    st_mysql_client_new ("STCore", db_host, (guint16) db_port,
+				 db_user, db_pass, db_name, &mysql_error);
+	  if (self.mysql == NULL)
+	    {
+	      LOGW ("MySQL unavailable (client create failed): %s; "
+		    "continuing without database",
+		    mysql_error ? mysql_error->message : "unknown");
+	      g_clear_error (&mysql_error);
+	    }
+	  else if (mysql_error != NULL
+		   || !st_mysql_client_is_ready (self.mysql))
+	    {
+	      LOGW ("MySQL unavailable: %s; continuing without database",
+		    mysql_error != NULL
+		    ? mysql_error->message
+		    : "not ready after connect/schema");
+	      g_clear_error (&mysql_error);
+	      g_clear_object (&self.mysql);
+	    }
+	}
       }
 
-    {
-      GError *mysql_error = NULL;
-
-      self.mysql =
-	st_mysql_client_new ("STCore", db_host, (guint16) db_port, db_user,
-			     db_pass, db_name, &mysql_error);
-      if (self.mysql == NULL)
-	{
-	  LOGE ("failed to create mysql client: %s",
-		mysql_error ? mysql_error->message : "unknown");
-	  g_clear_error (&mysql_error);
-	  exit (EXIT_FAILURE);
-	}
-      if (mysql_error != NULL)
-	{
-	  /* Connect failed: keep object (degraded) and continue without DB. */
-	  LOGE ("mysql connect failed (continuing degraded): %s",
-		mysql_error->message);
-	  g_clear_error (&mysql_error);
-	}
+      g_free (db_host);
+      g_free (db_user);
+      memset (db_pass, 0x00, passlen);
+      g_free (db_pass);
     }
-  }
-
-  g_free (db_host);
-  g_free (db_user);
-  memset (db_pass, 0x00, passlen);	// do not keep in memory
-  g_free (db_pass);
 
   if (self.auth_token_override != NULL)
     self.auth_token = g_strdup (self.auth_token_override);
@@ -676,7 +690,8 @@ main (int argc, char *argv[])
   if (self.debug_auth_token != NULL && self.debug_auth_token[0] == '\0')
     g_clear_pointer (&self.debug_auth_token, g_free);
   if (self.debug_auth_token != NULL)
-    LOGI ("debug auth: token configured (Authenticate required on debug clients)");
+    LOGI
+      ("debug auth: token configured (Authenticate required on debug clients)");
   else
     LOGI ("debug auth: anonymous (no token)");
 
@@ -735,7 +750,8 @@ main (int argc, char *argv[])
   /* Affinity: I/O/stats/mysql notifies land on the engine loop. */
   st_stats_set_notify_context (self.self_stats, self.engine_context);
   st_stats_collector_set_context (self.self_coll, self.engine_context);
-  st_mysql_client_set_notify_context (self.mysql, self.engine_context);
+  if (self.mysql != NULL)
+    st_mysql_client_set_notify_context (self.mysql, self.engine_context);
 
   g_signal_connect (self.self_stats, "changed",
 		    G_CALLBACK (on_self_stats_changed), &self);

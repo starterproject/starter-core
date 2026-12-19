@@ -217,9 +217,18 @@ To compile @acronym{STARTER}, you’ll need to prepare your environment. The sys
 @node Database Initialization
 @subsection Database Initialization
 
-Before launching the Core, you need a place for it to store its "memory." Create a MariaDB/MySQL database—either locally or on a remote server. The default schema name is @code{STARTER}; you can choose another name and point the Core at it with the @code{db-name} setting (see @ref{Configuration}).
+At every startup (unless you pass @option{--no-mysql}), the Core connects to
+MariaDB/MySQL and ensures the schema exists: @code{CREATE DATABASE IF NOT EXISTS}
+plus @code{CREATE TABLE IF NOT EXISTS} for @code{labels}, @code{history},
+@code{stats}, and @code{health_checks}. The default schema name is
+@code{STARTER}; override it with @code{db-name} (@pxref{Configuration}).
 
-The database requires three specific tables: @code{labels}, @code{history}, and @code{stats}. You can find the exact SQL schema and creation scripts in @ref{Database Schema & Initialization}.
+The database user needs rights to create the schema when it is missing
+(@code{CREATE} on @code{*.*} for the database, plus
+@code{SELECT}/@code{INSERT}/@code{UPDATE}/@code{DELETE}/@code{CREATE}/@code{INDEX}/@code{REFERENCES}
+on the plant schema). If connect or schema preparation fails, the Core logs a
+warning and continues @emph{without} history persistence (same runtime effect as
+@option{--no-mysql}). Reference SQL lives in @ref{Database Schema & Initialization}.
 
 @node Download and Installation
 @subsection Download and Installation
@@ -275,8 +284,9 @@ gsettings set org.starter.core debug-auth-token \
 @end example
 
 @quotation Note
-Give that database user read/write rights on the schema—history and labels
-need somewhere to land. And remember: a command-line @code{--db-*},
+Give that database user create plus read/write rights on the schema—history
+and labels need somewhere to land, and the Core may create missing tables at
+startup. A command-line @code{--db-*}, @option{--no-mysql},
 @option{--auth-token}, or @option{--debug-auth-token} always overrides
 @command{gsettings}, which is handy when you want a sandbox without
 touching production (@pxref{The Override Hierarchy}).
@@ -712,10 +722,11 @@ The supported options are:
 @headitem Option @tab Long option @tab Description
 @item @code{-h} @tab @code{--help} @tab Show all available help options and exit.
 @item @code{-n} @tab @code{--no-discovery} @tab Disable the automatic discovery of network devices/services.
+@item @tab @code{--no-mysql} @tab Disable MySQL entirely (no connect, schema ensure, or history/labels/stats persistence).
 @item @code{-m} @tab @code{--service-match} @tab Regular expression to filter recognized services. Default: @code{'^(STARTER:|ST:).*'}
 @item @code{-R} @tab @code{--rules} @tab Specify a custom path to a rules file (overrides the default @file{rules.conf}).
 @item @code{-P} @tab @code{--rules-preprocessor} @tab Define a specific command to preprocess the rules file on the fly.
-@item @tab @code{--db-host} @dots{} @code{--db-name} @tab Override matching @command{gsettings} keys (@pxref{Configuration}).
+@item @tab @code{--db-host} @dots{} @code{--db-name} @tab Override matching @command{gsettings} keys (@pxref{Configuration}). Ignored with @option{--no-mysql}.
 @item @tab @code{--auth-token} @tab Peer auth token; empty = anonymous (@pxref{peer-auth-token}).
 @item @tab @code{--debug-auth-token} @tab Debug D-Bus auth token; empty = anonymous (@pxref{debug-auth-token}).
 @item @code{-V} @tab @code{--verbosity} @tab Adjust the detail of the output logs (essential for troubleshooting). 
@@ -1288,7 +1299,8 @@ Now, the keyboard is yours. What will be your first service? What rules will you
 
 As we explored in the previous chapters, @acronym{STARTER} is a data-driven ecosystem. For the Core to manage persistence, track event history, and monitor system performance, it requires a solid and correctly configured storage infrastructure. 
 
-This appendix provides the SQL queries necessary to initialize the MariaDB/MySQL database, which should be named @code{STARTER}. The schema is built around three foundational tables:
+The Core applies an equivalent idempotent schema at startup. The plant schema
+(default name @code{STARTER}) is built around these tables:
 
 @table @code
 @item labels
@@ -1297,6 +1309,8 @@ Maps I/O identifiers to human-readable descriptions and metadata.
 The primary ledger where every single event and state change is recorded for long-term analysis.
 @item stats
 Dedicated to gathering diagnostic data and runtime statistics from your various services.
+@item health_checks
+Latest host health probe rows (written by deployment health scripts, not by the Core I/O path).
 @end table
 
 @verbatim

@@ -1,3 +1,23 @@
+2026-12-19  Christian Brunello  <brncrs@gmail.com>
+
+	* configure.ac: Bump version to 0.2.0.
+	* NEWS: Note schema ensure at startup, --no-mysql, writer CREATE
+	grants, and ignoring invalid mDNS service types.
+	* include/starter/mysql-client.h, lib/mysql-client.c: Connect without
+	selecting a schema; add st_mysql_client_ensure_schema (CREATE DATABASE /
+	CREATE TABLE IF NOT EXISTS). Reconnect then selects the schema.
+	* src/main.c, src/internals.h: Add --no-mysql. On connect or schema
+	failure, warn and continue with MySQL disabled.
+	* src/task-jobs.c: Skip history/stats/seed jobs when MySQL is off.
+	* doc/starter-core.texi, doc/api-reference.texi: Document the new
+	startup policy, --no-mysql, and ensure_schema.
+	* test/mysql-mock.c, test/test-mysql-client.c, test/Makefile.am:
+	Restore the MySQL mock, ship it in the dist, and cover schema ensure.
+	* test/test-io-notify.h, test/Makefile.am: Restore the I/O notify
+	test helper and ship it in the dist.
+	* lib/mdns.c: Skip invalid Avahi service types; log a warning if a
+	per-type browser cannot be created.
+
 2026-11-15  Christian Brunello  <brncrs@gmail.com>
 
 	* Initial release of starter-core 0.1.0.

@@ -267,6 +267,8 @@ G_DECLARE_FINAL_TYPE (STVar, st_var, ST, VAR, GObject)
      {
        GSettings *settings;
        gboolean no_discovery;
+       /* CLI: skip MySQL connect/schema/history entirely. */
+       gboolean no_mysql;
        gchar *srvmatch;
        STMDNS *mdns;
        STStats *self_stats;

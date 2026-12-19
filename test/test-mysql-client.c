@@ -29,6 +29,7 @@
 static void (*set_query_failure) (gboolean) = NULL;
 static void (*set_row_value) (const gchar *) = NULL;
 static const gchar *(*get_last_query) (void) = NULL;
+static gboolean (*saw_query_substr) (const gchar *) = NULL;
 static void (*set_connect_failure) (gboolean) = NULL;
 static void (*set_fail_ping_once) (gboolean) = NULL;
 static void (*set_fail_ping_always) (gboolean) = NULL;
@@ -66,6 +67,7 @@ resolve_mock_hooks (void)
   set_query_failure = dlsym (RTLD_DEFAULT, "mock_mysql_set_query_failure");
   set_row_value = dlsym (RTLD_DEFAULT, "mock_mysql_set_row_value");
   get_last_query = dlsym (RTLD_DEFAULT, "mock_mysql_get_last_query");
+  saw_query_substr = dlsym (RTLD_DEFAULT, "mock_mysql_saw_query_substr");
   set_connect_failure =
     dlsym (RTLD_DEFAULT, "mock_mysql_set_connect_failure");
   set_fail_ping_once = dlsym (RTLD_DEFAULT, "mock_mysql_set_fail_ping_once");
@@ -387,6 +389,47 @@ test_mock_get_last_history_value (TestFixture * fixture,
 }
 
 static void
+test_ensure_schema_on_new (TestFixture * fixture, gconstpointer user_data)
+{
+  (void) user_data;
+  g_assert_true (st_mysql_client_is_ready (fixture->client));
+  g_assert_nonnull (saw_query_substr);
+  g_assert_true (saw_query_substr ("CREATE DATABASE IF NOT EXISTS"));
+  g_assert_true (saw_query_substr ("CREATE TABLE IF NOT EXISTS labels"));
+  g_assert_true (saw_query_substr ("CREATE TABLE IF NOT EXISTS history"));
+  g_assert_true (saw_query_substr ("CREATE TABLE IF NOT EXISTS stats"));
+  g_assert_true (saw_query_substr
+		 ("CREATE TABLE IF NOT EXISTS health_checks"));
+}
+
+static void
+test_ensure_schema_failure (void)
+{
+  GError *error = NULL;
+  STMYSQLClient *client;
+
+  resolve_mock_hooks ();
+  if (reset_counters)
+    reset_counters ();
+  if (set_query_failure)
+    set_query_failure (TRUE);
+
+  g_test_expect_message ("libstarter-core", G_LOG_LEVEL_CRITICAL, "*");
+  client =
+    st_mysql_client_new ("Node", "127.0.0.1", 3306, "root", "secret",
+			 "STARTER", &error);
+  g_test_assert_expected_messages ();
+  g_assert_nonnull (client);
+  g_assert_nonnull (error);
+  g_assert_false (st_mysql_client_is_ready (client));
+  g_clear_error (&error);
+  g_object_unref (client);
+
+  if (set_query_failure)
+    set_query_failure (FALSE);
+}
+
+static void
 test_validate_db_name (void)
 {
   GError *error = NULL;
@@ -657,6 +700,10 @@ main (int argc, char *argv[])
 {
   g_test_init (&argc, &argv, NULL);
 
+  g_test_add ("/libstarter-core/mock-mysql/ensure-schema", TestFixture, NULL,
+	      fixture_setup, test_ensure_schema_on_new, fixture_teardown);
+  g_test_add_func ("/libstarter-core/mock-mysql/ensure-schema-failure",
+		   test_ensure_schema_failure);
   g_test_add ("/libstarter-core/mock-mysql/store-input-label",
 	      TestFixture, NULL, fixture_setup, test_mock_store_input_label,
 	      fixture_teardown);

@@ -2849,7 +2849,11 @@ Async MySQL/MariaDB helper used by the Core for labels, history, and
 stats (@file{starter/mysql-client.h}).
 
 @deftypefun {STMYSQLClient *} st_mysql_client_new (const gchar *@var{source}, const gchar *@var{host}, guint16 @var{port}, const char *@var{user}, const gchar *@var{pass}, const gchar *@var{db_name}, GError **@var{error})
-Creates a client and begins connecting. @var{db_name} is required (non-empty valid identifier). May return an object in degraded state if connect fails.
+Creates a client, connects to the server without selecting a schema, then runs
+@code{st_mysql_client_ensure_schema}. @var{db_name} is required (non-empty valid
+identifier). On connect or schema failure the object is returned in
+@code{FAILED} state with @var{error} set (the Core discards it and continues
+without MySQL).
 
 @table @var
 @item source
@@ -2865,7 +2869,7 @@ Database password.
 @item db_name
 Schema name (required).
 @item error
-Filled when construction fails hard (e.g. invalid @var{db_name}).
+Filled on invalid @var{db_name}, connect failure, or schema ensure failure.
 @end table
 
 Returns: New @code{STMYSQLClient}, or @code{NULL} on invalid arguments.
@@ -2883,6 +2887,23 @@ Filled with the reason on failure.
 @end table
 
 Returns: @code{TRUE} if acceptable.
+
+@end deftypefun
+
+@deftypefun {gboolean} st_mysql_client_ensure_schema (STMYSQLClient *@var{self}, GError **@var{error})
+Idempotent schema preparation: @code{CREATE DATABASE IF NOT EXISTS}, select the
+schema, then @code{CREATE TABLE IF NOT EXISTS} for @code{labels},
+@code{history}, @code{stats}, and @code{health_checks}. Requires an established
+server connection. On failure the client is moved to @code{FAILED}.
+
+@table @var
+@item self
+Client instance.
+@item error
+Filled with the MySQL error on failure.
+@end table
+
+Returns: @code{TRUE} on success.
 
 @end deftypefun
 

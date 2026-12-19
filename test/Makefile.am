@@ -26,11 +26,11 @@ test_defs_SOURCES = test-defs.c
 test_defs_CFLAGS = $(AM_CFLAGS)
 test_defs_LDADD = $(AM_LDFLAGS)
 
-test_input_SOURCES = test-input.c
+test_input_SOURCES = test-input.c test-io-notify.h
 test_input_CFLAGS = $(AM_CFLAGS)
 test_input_LDADD = $(AM_LDFLAGS) 
 
-test_output_SOURCES = test-output.c
+test_output_SOURCES = test-output.c test-io-notify.h
 test_output_CFLAGS = $(AM_CFLAGS)
 test_output_LDADD = $(AM_LDFLAGS) 
 
@@ -51,6 +51,9 @@ test_mysql_client_CFLAGS = $(AM_CFLAGS)
 test_mysql_client_LDFLAGS = -export-dynamic
 test_mysql_client_LDADD = $(AM_LDFLAGS) -ldl
 test_mysql_client_DEPENDENCIES = .libs/libmysqlmock.so
+
+# Mock is built as a shared object, not linked into the test program.
+EXTRA_DIST = mysql-mock.c test-io-notify.h
 
 test_server_SOURCES = test-server.c
 test_server_CFLAGS = $(AM_CFLAGS)
@@ -139,7 +142,8 @@ endif
 # Build the MySQL mock shared object before running tests
 .libs/libmysqlmock.so: mysql-mock.c
 	@mkdir -p .libs
-	$(CC) -shared -fPIC -o .libs/libmysqlmock.so $(srcdir)/mysql-mock.c $(test_mysql_client_CFLAGS)
+	$(CC) -shared -fPIC -o .libs/libmysqlmock.so $(srcdir)/mysql-mock.c \
+		$(test_mysql_client_CFLAGS) $(test_mysql_client_LDADD)
 
 # Inject LD_PRELOAD for the MySQL mock during 'make check'
 # Usiamo abs_builddir per avere il percorso assoluto inattaccabile da ld.so

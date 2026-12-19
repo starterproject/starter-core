@@ -61,7 +61,10 @@ G_DECLARE_DERIVABLE_TYPE (STMYSQLClient, st_mysql_client, ST, MYSQL_CLIENT,
  * history-stored / stats-stored / label-stored / query-failed.
  */
 
-/* @db_name is required (non-NULL, non-empty, valid identifier). Invalid → NULL. */
+/* @db_name is required (non-NULL, non-empty, valid identifier). Invalid → NULL.
+ * Connects without selecting a schema, then runs st_mysql_client_ensure_schema.
+ * On connect or schema failure the object is returned in FAILED state with
+ * @error set (caller may discard it and run without MySQL). */
      STMYSQLClient *st_mysql_client_new (const gchar * source,
 					 const gchar * host, guint16 port,
 					 const char *user, const gchar * pass,
@@ -70,6 +73,11 @@ G_DECLARE_DERIVABLE_TYPE (STMYSQLClient, st_mysql_client, ST, MYSQL_CLIENT,
 
      gboolean st_mysql_client_validate_db_name (const gchar * name,
 						GError ** error);
+
+/* Idempotent CREATE DATABASE / CREATE TABLE IF NOT EXISTS (labels, history,
+ * stats, health_checks). Requires an established server connection. */
+     gboolean st_mysql_client_ensure_schema (STMYSQLClient * self,
+					     GError ** error);
 
      STMYSQLClientState st_mysql_client_get_state (STMYSQLClient * self);
      gboolean st_mysql_client_is_ready (STMYSQLClient * self);

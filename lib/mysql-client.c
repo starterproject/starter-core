@@ -277,6 +277,31 @@ mysql_close_handle_locked (STMYSQLClientPrivate * priv)
 }
 
 static gboolean
+mysql_select_db_locked (STMYSQLClient * self, GError ** error)
+{
+  STMYSQLClientPrivate *priv = ST_MYSQL_CLIENT_GET_PRIVATE (self);
+  const gchar *msg;
+
+  if (priv->handle == NULL || !priv->connected)
+    {
+      g_set_error_literal (error, ST_ERROR, ST_ERROR_SYSTEM, "not connected");
+      return FALSE;
+    }
+
+  if (mysql_select_db (priv->handle, priv->db_name) != 0)
+    {
+      msg = mysql_error (priv->handle);
+      g_set_error (error, ST_ERROR, ST_ERROR_SYSTEM, "%s",
+		   msg != NULL ? msg : "select db failed");
+      LOGE ("error selecting database %s: %s", priv->db_name,
+	    msg != NULL ? msg : "?");
+      return FALSE;
+    }
+
+  return TRUE;
+}
+
+static gboolean
 mysql_real_connect_locked (STMYSQLClient * self, GError ** error)
 {
   STMYSQLClientPrivate *priv = ST_MYSQL_CLIENT_GET_PRIVATE (self);
@@ -295,15 +320,16 @@ mysql_real_connect_locked (STMYSQLClient * self, GError ** error)
 
   mysql_apply_timeouts (priv->handle);
 
+  /* Connect without selecting a schema so CREATE DATABASE can run first. */
   if (mysql_real_connect (priv->handle, priv->host, priv->user, priv->pass,
-			  priv->db_name, priv->port, NULL, 0) == NULL)
+			  NULL, priv->port, NULL, 0) == NULL)
     {
       const gchar *msg = mysql_error (priv->handle);
 
       g_set_error (error, ST_ERROR, ST_ERROR_SYSTEM, "%s",
 		   msg != NULL ? msg : "connect failed");
-      LOGE ("error connecting to %s:%u/%s: %s", priv->host, priv->port,
-	    priv->db_name, msg != NULL ? msg : "?");
+      LOGE ("error connecting to %s:%u: %s", priv->host, priv->port,
+	    msg != NULL ? msg : "?");
       mysql_close_handle_locked (priv);
       mysql_set_state_locked (self, ST_MYSQL_CLIENT_STATE_FAILED);
       return FALSE;
@@ -345,6 +371,13 @@ mysql_ensure_connected_locked (STMYSQLClient * self, GError ** error)
       return FALSE;
     }
 
+  if (!mysql_select_db_locked (self, error))
+    {
+      mysql_close_handle_locked (priv);
+      mysql_set_state_locked (self, ST_MYSQL_CLIENT_STATE_FAILED);
+      return FALSE;
+    }
+
   g_rec_mutex_unlock (&priv->lock);
   mysql_emit_signal_full (self, SIGNAL_CONNECTED, 0, NULL, NULL, 0, 0);
   g_rec_mutex_lock (&priv->lock);
@@ -373,13 +406,16 @@ mysql_escape_locked (STMYSQLClient * self, const gchar * raw)
 }
 
 static gboolean
-mysql_perform_query_locked (STMYSQLClient * self, const char *q,
-			    const char *op, GError ** error)
+mysql_query_locked (STMYSQLClient * self, const char *q, const char *op,
+		    GError ** error)
 {
   STMYSQLClientPrivate *priv = ST_MYSQL_CLIENT_GET_PRIVATE (self);
 
-  if (!mysql_ensure_connected_locked (self, error))
-    return FALSE;
+  if (priv->handle == NULL || !priv->connected)
+    {
+      g_set_error_literal (error, ST_ERROR, ST_ERROR_SYSTEM, "not connected");
+      return FALSE;
+    }
 
   if (mysql_query (priv->handle, q) != 0)
     {
@@ -394,6 +430,130 @@ mysql_perform_query_locked (STMYSQLClient * self, const char *q,
     }
 
   return TRUE;
+}
+
+static gboolean
+mysql_perform_query_locked (STMYSQLClient * self, const char *q,
+			    const char *op, GError ** error)
+{
+  if (!mysql_ensure_connected_locked (self, error))
+    return FALSE;
+
+  return mysql_query_locked (self, q, op, error);
+}
+
+static gboolean
+mysql_ensure_schema_locked (STMYSQLClient * self, GError ** error)
+{
+  STMYSQLClientPrivate *priv = ST_MYSQL_CLIENT_GET_PRIVATE (self);
+  gchar *sql;
+  gboolean ok;
+
+  /* db_name already validated (alphanumeric + underscore). */
+  sql =
+    g_strdup_printf ("CREATE DATABASE IF NOT EXISTS `%s` "
+		     "CHARACTER SET utf8mb4", priv->db_name);
+  ok = mysql_query_locked (self, sql, "ensure-schema-database", error);
+  g_free (sql);
+  if (!ok)
+    return FALSE;
+
+  if (!mysql_select_db_locked (self, error))
+    return FALSE;
+
+  sql = g_strdup ("CREATE TABLE IF NOT EXISTS labels ("
+		  "id INT NOT NULL AUTO_INCREMENT,"
+		  "name VARCHAR(100) NOT NULL UNIQUE,"
+		  "description TEXT NOT NULL,"
+		  "type VARCHAR(50) NOT NULL,"
+		  "unit INT NOT NULL,"
+		  "min DOUBLE NOT NULL,"
+		  "max DOUBLE NOT NULL,"
+		  "step DOUBLE NOT NULL,"
+		  "PRIMARY KEY (id),"
+		  "INDEX idx_labels_type (type)"
+		  ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  ok = mysql_query_locked (self, sql, "ensure-schema-labels", error);
+  g_free (sql);
+  if (!ok)
+    return FALSE;
+
+  sql = g_strdup ("CREATE TABLE IF NOT EXISTS history ("
+		  "id BIGINT NOT NULL AUTO_INCREMENT,"
+		  "timestamp DATETIME(3) NOT NULL "
+		  "DEFAULT CURRENT_TIMESTAMP(3),"
+		  "source VARCHAR(100) NOT NULL,"
+		  "label_id INT NOT NULL,"
+		  "value DOUBLE NOT NULL,"
+		  "flags BIGINT UNSIGNED NOT NULL,"
+		  "PRIMARY KEY (id),"
+		  "FOREIGN KEY (label_id) REFERENCES labels(id),"
+		  "INDEX idx_label_time (label_id, timestamp),"
+		  "INDEX idx_history_source (source)"
+		  ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  ok = mysql_query_locked (self, sql, "ensure-schema-history", error);
+  g_free (sql);
+  if (!ok)
+    return FALSE;
+
+  sql = g_strdup ("CREATE TABLE IF NOT EXISTS stats ("
+		  "id INTEGER PRIMARY KEY AUTO_INCREMENT,"
+		  "service_name VARCHAR(100) NOT NULL UNIQUE,"
+		  "updated_at TIMESTAMP NOT NULL "
+		  "DEFAULT CURRENT_TIMESTAMP,"
+		  "vmsize_min REAL NOT NULL,"
+		  "vmsize_max REAL NOT NULL,"
+		  "vmsize_last REAL NOT NULL,"
+		  "vmrss_min REAL NOT NULL,"
+		  "vmrss_max REAL NOT NULL,"
+		  "vmrss_last REAL NOT NULL,"
+		  "vmswap_min REAL NOT NULL,"
+		  "vmswap_max REAL NOT NULL,"
+		  "vmswap_last REAL NOT NULL,"
+		  "io_read_min REAL NOT NULL,"
+		  "io_read_max REAL NOT NULL,"
+		  "io_read_last REAL NOT NULL,"
+		  "io_write_min REAL NOT NULL,"
+		  "io_write_max REAL NOT NULL,"
+		  "io_write_last REAL NOT NULL,"
+		  "cpu_min REAL NOT NULL,"
+		  "cpu_max REAL NOT NULL,"
+		  "cpu_last REAL NOT NULL,"
+		  "icswitch_min REAL NOT NULL,"
+		  "icswitch_max REAL NOT NULL,"
+		  "icswitch_last REAL NOT NULL,"
+		  "priority_min REAL NOT NULL,"
+		  "priority_max REAL NOT NULL,"
+		  "priority_last REAL NOT NULL,"
+		  "threads_min REAL NOT NULL,"
+		  "threads_max REAL NOT NULL,"
+		  "threads_last REAL NOT NULL,"
+		  "INDEX idx_service_name (service_name)"
+		  ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  ok = mysql_query_locked (self, sql, "ensure-schema-stats", error);
+  g_free (sql);
+  if (!ok)
+    return FALSE;
+
+  sql = g_strdup ("CREATE TABLE IF NOT EXISTS health_checks ("
+		  "id INT NOT NULL AUTO_INCREMENT,"
+		  "check_id VARCHAR(64) NOT NULL,"
+		  "category VARCHAR(64) NOT NULL,"
+		  "display_name VARCHAR(128) NOT NULL,"
+		  "ok TINYINT(1) NOT NULL,"
+		  "message TEXT,"
+		  "checked_at TIMESTAMP NOT NULL "
+		  "DEFAULT CURRENT_TIMESTAMP "
+		  "ON UPDATE CURRENT_TIMESTAMP,"
+		  "sort_order INT NOT NULL DEFAULT 0,"
+		  "PRIMARY KEY (id),"
+		  "UNIQUE KEY uq_health_check_id (check_id),"
+		  "INDEX idx_health_category (category),"
+		  "INDEX idx_health_sort (sort_order)"
+		  ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  ok = mysql_query_locked (self, sql, "ensure-schema-health-checks", error);
+  g_free (sql);
+  return ok;
 }
 
 static void
@@ -769,6 +929,26 @@ st_mysql_client_validate_db_name (const gchar * name, GError ** error)
   return TRUE;
 }
 
+gboolean
+st_mysql_client_ensure_schema (STMYSQLClient * self, GError ** error)
+{
+  STMYSQLClientPrivate *priv;
+  gboolean ok;
+
+  g_return_val_if_fail (ST_IS_MYSQL_CLIENT (self), FALSE);
+
+  priv = ST_MYSQL_CLIENT_GET_PRIVATE (self);
+  g_rec_mutex_lock (&priv->lock);
+  ok = mysql_ensure_schema_locked (self, error);
+  if (!ok)
+    {
+      mysql_close_handle_locked (priv);
+      mysql_set_state_locked (self, ST_MYSQL_CLIENT_STATE_FAILED);
+    }
+  g_rec_mutex_unlock (&priv->lock);
+  return ok;
+}
+
 STMYSQLClient *
 st_mysql_client_new (const gchar * source, const gchar * host, guint16 port,
 		     const char *user, const gchar * pass,
@@ -803,7 +983,24 @@ st_mysql_client_new (const gchar * source, const gchar * host, guint16 port,
       mysql_emit_signal_full (client, SIGNAL_CONNECTION_FAILED, 0, msg, NULL,
 			      0, 0);
       g_free (msg);
-      /* Degraded: keep object so core can run without DB. */
+      if (error != NULL && *error == NULL)
+	g_propagate_error (error, local_error);
+      else
+	g_clear_error (&local_error);
+      return client;
+    }
+
+  if (!mysql_ensure_schema_locked (client, &local_error))
+    {
+      gchar *msg = local_error != NULL
+	? g_strdup (local_error->message) : g_strdup ("schema ensure failed");
+
+      mysql_close_handle_locked (priv);
+      mysql_set_state_locked (client, ST_MYSQL_CLIENT_STATE_FAILED);
+      g_rec_mutex_unlock (&priv->lock);
+      mysql_emit_signal_full (client, SIGNAL_CONNECTION_FAILED, 0, msg, NULL,
+			      0, 0);
+      g_free (msg);
       if (error != NULL && *error == NULL)
 	g_propagate_error (error, local_error);
       else

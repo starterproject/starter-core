@@ -24,6 +24,7 @@
 #include <avahi-client/publish.h>
 #include <avahi-common/error.h>
 #include <avahi-common/address.h>
+#include <avahi-common/domain.h>
 
 #include <avahi-glib/glib-malloc.h>
 #include <avahi-glib/glib-watch.h>
@@ -386,6 +387,13 @@ service_type_browser_cb (AvahiServiceTypeBrowser * b,
     case AVAHI_BROWSER_NEW:
       LOGD ("found new service type: %s on domain %s", type, domain);
 
+      /* Avahi can report an empty or otherwise unusable type; skip it. */
+      if (type == NULL || !avahi_is_valid_service_type_generic (type))
+	{
+	  LOGD ("ignore invalid service type");
+	  break;
+	}
+
       if (g_hash_table_lookup (self->service_browsers, type) == NULL)
 	{
 	  AvahiServiceBrowser *browser;
@@ -404,7 +412,8 @@ service_type_browser_cb (AvahiServiceTypeBrowser * b,
 	    }
 	  else
 	    {
-	      LOGE ("error create service browser");
+	      LOGW ("error create service browser for %s: %s", type,
+		    avahi_strerror (avahi_client_errno (self->client)));
 	    }
 	}
       else
